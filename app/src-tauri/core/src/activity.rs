@@ -389,17 +389,6 @@ fn priority(status: &str) -> u8 {
         _ => 4,
     }
 }
-pub fn animation_row(sessions: &[Session], manual_focus: bool) -> usize {
-    if sessions.iter().any(|s| s.status == "waiting") {
-        6
-    } else if sessions.iter().any(|s| s.status == "error") {
-        5
-    } else if manual_focus || sessions.iter().any(|s| s.status == "running") {
-        7
-    } else {
-        0
-    }
-}
 pub fn same_display(left: &[Session], right: &[Session]) -> bool {
     left.len() == right.len()
         && left.iter().zip(right).all(|(a, b)| {

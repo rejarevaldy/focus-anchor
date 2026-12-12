@@ -11,7 +11,7 @@ use focus_anchor_core::store::{
 };
 use focus_anchor_core::{Subtask, Task, TaskThreadLink};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
@@ -77,7 +77,7 @@ pub async fn boot(ctl: State<'_, Controller>) -> Res<Value> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn hud_view(ctl: State<'_, Controller>) -> Res<HudView> {
-    Ok(ctl.lock().hud_view())
+    Ok(ctl.hud_view())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -628,11 +628,13 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
         None => Value::Null,
     };
     out["pets"] = json!(list);
-    out["size"] = json!(inner
-        .store
-        .get_setting("pet_size")
-        .parse::<u32>()
-        .unwrap_or(72));
+    out["size"] = json!(
+        inner
+            .store
+            .get_setting("pet_size")
+            .parse::<u32>()
+            .unwrap_or(72)
+    );
     Ok(out)
 }
 

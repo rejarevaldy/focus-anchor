@@ -45,6 +45,7 @@ pub struct HudView {
     pub banner: String,
     pub focus_running: bool,
     pub companion_mode: String,
+    pub pet_animation: focus_anchor_core::pet_motion::State,
     pub can_return: bool,
     pub compact: bool,
     pub pet_visible: bool,
@@ -182,6 +183,7 @@ impl Inner {
         }
         HudView {
             companion_mode: self.store.get_setting("companion_mode"),
+            pet_animation: focus_anchor_core::pet_motion::State::Idle,
             can_return: self.resolve_return_window(task.as_ref()).is_some(),
             depth: self.store.interrupt_stack_depth().unwrap_or(0),
             task,
@@ -727,6 +729,7 @@ pub fn guard_config(store: &Store) -> GuardConfig {
 
 pub struct Controller {
     inner: Mutex<Inner>,
+    motion: Mutex<focus_anchor_core::pet_motion::Animator>,
     pub activity: Mutex<Vec<focus_anchor_core::activity::Session>>,
 }
 
@@ -734,6 +737,7 @@ impl Controller {
     pub fn new(store: Store) -> Self {
         Controller {
             inner: Mutex::new(Inner::new(store)),
+            motion: Mutex::new(focus_anchor_core::pet_motion::Animator::default()),
             activity: Mutex::new(Vec::new()),
         }
     }
@@ -749,14 +753,48 @@ impl Controller {
             let mut inner = self.lock();
             f(&mut inner, &mut fx)
         };
+        let now = self.lock().now_secs();
+        for effect in &fx {
+            if let Effect::Pet(value) = effect
+                && value["type"] == "reaction"
+                && let Some(state) = value["state"]
+                    .as_str()
+                    .and_then(focus_anchor_core::pet_motion::State::from_name)
+            {
+                let mut motion = self.motion.lock().unwrap_or_else(|e| e.into_inner());
+                if state == focus_anchor_core::pet_motion::State::Completed {
+                    motion.completed(now);
+                } else {
+                    motion.react(state, now, value["duration"].as_f64().unwrap_or(2.0));
+                }
+            }
+        }
         crate::run_effects(app, fx);
         self.broadcast(app, true);
         out
     }
 
+    pub fn hud_view(&self) -> HudView {
+        let sessions = self
+            .activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let (mut view, now) = {
+            let mut inner = self.lock();
+            (inner.hud_view(), inner.now_secs())
+        };
+        view.pet_animation = self
+            .motion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .update(&sessions, view.focus_running, now);
+        view
+    }
+
     /// Push the HUD view to every window (and tell lists to re-fetch when data changed).
     pub fn broadcast(&self, app: &AppHandle, data_changed: bool) {
-        let view = self.lock().hud_view();
+        let view = self.hud_view();
         let _ = app.emit("fa://hud", &view);
         if data_changed {
             let _ = app.emit("fa://changed", ());

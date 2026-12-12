@@ -32,3 +32,16 @@ export function drawFrame(canvas:HTMLCanvasElement,sheet:Sheet,state:string,inde
  context.drawImage(sheet.image,frames[index%frames.length]*sheet.cellW,sheet.rows[key]*sheet.cellH,sheet.cellW,sheet.cellH,0,0,canvas.width,canvas.height);
 }
 export function statusLabel(status:string){return ({running:"Working",waiting:"Needs input",error:"Failed",idle:"Done"} as Record<string,string>)[status]??"Unavailable";}
+
+export function frameDuration(state:string,index:number,count:number):number {
+ if(state==="idle")return [280,110,110,140,140,320][index]??160;
+ const last=index+1===count;
+ if(["running","running-right","running-left"].includes(state))return last?220:120;
+ if(state==="waiting")return last?260:150;
+ if(state==="review")return last?280:150;
+ if(state==="failed")return last?240:140;
+ return last?280:140;
+}
+export function animationLabel(state:string):string {
+ return ({idle:"Idle",running:"Working",waiting:"Needs input",review:"Reviewing",jumping:"Task complete",failed:"Failed",waving:"Ready","running-right":"Moving","running-left":"Moving"} as Record<string,string>)[state]??"Idle";
+}

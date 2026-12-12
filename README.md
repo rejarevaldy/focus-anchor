@@ -88,6 +88,14 @@ Supported local packages:
   `spritesheet`, and optional `grid`; the 9×8 Claude layout is normalized into
   the same animation states. Claude tools using the Codex format work too.
 
+Pet animations follow live task and agent activity: idle, working, waiting for
+input, reviewing, failed, and a brief completion reaction. Pausing a timer does
+not count as completion. The pet greets on startup and uses left/right movement
+poses while being dragged. Both desktops share the Rust state rules; frames are
+cached, and a missing pose falls back to visible idle frames. A static package
+such as the Anchor logo remains static. Row meanings and timing follow the
+[Codex animation contract](https://github.com/openai/skills/blob/main/skills/.curated/hatch-pet/references/animation-rows.md).
+
 PNG and WebP spritesheets are supported. Other formats such as Shimeji packs
 are not handled by this importer.
 

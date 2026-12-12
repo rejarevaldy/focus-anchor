@@ -1,11 +1,11 @@
 import { For,Show,createSignal,onCleanup,onMount } from "solid-js";
 import { call,on,popupMenu,win,type HudView,type QueueView } from "../api";
 import { Btn,Icon } from "../ui";
-import { type PetInfo,type Session,type Sheet,loadSheet,drawFrame } from "../companion";
+import { type PetInfo,type Session,type Sheet,loadSheet,drawFrame,frameDuration,animationLabel } from "../companion";
 import { ThreadRows } from "./Activity";
 export default function Pet(){
  const [info,setInfo]=createSignal<PetInfo|null>(null),[sheet,setSheet]=createSignal<Sheet|null>(null),[hud,setHud]=createSignal<HudView|null>(null),[sessions,setSessions]=createSignal<Session[]>([]),[expanded,setExpanded]=createSignal(false),[error,setError]=createSignal("");
- let root:HTMLDivElement|undefined,canvas:HTMLCanvasElement|undefined,frame=0,request=0,disposed=false,lastState="",lastSheet:Sheet|null=null;
+ let root:HTMLDivElement|undefined,canvas:HTMLCanvasElement|undefined,frame=0,request=0,disposed=false,lastState="",lastSheet:Sheet|null=null,lastFrameAt=0,movingUntil=0,movingState="idle";
  const [mode,setMode]=createSignal("focus"),[queue,setQueue]=createSignal<QueueView|null>(null),[date,setDate]=createSignal(new Date());
  const refreshQueue=()=>call<QueueView>("queue_view").then(setQueue);
  const settings=()=>call<{settings:Record<string,string>}>("settings_view").then(data=>setMode(data.settings.companion_mode==="tasks"?"tasks":"focus"));
@@ -36,16 +36,24 @@ export default function Pet(){
   window.addEventListener("keydown",keydown);
   const observer=new ResizeObserver(()=>{if(root)void win.sizeFromBottom(root.getBoundingClientRect().width,root.getBoundingClientRect().height).then(()=>win.keepOnScreen());});
   if(root)observer.observe(root);stops.push(()=>observer.disconnect());
+  let previousX:number|undefined;
+  const stopMoving=await win.onMove(position=>{if(previousX!==undefined&&Math.abs(position.x-previousX)>1){movingState=position.x>previousX?"running-right":"running-left";movingUntil=performance.now()+350;}previousX=position.x;});
+  if(disposed){stopMoving();return;}stops.push(stopMoving);
   const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
   const clock=window.setInterval(()=>setDate(new Date()),60000);stops.push(()=>clearInterval(clock));
   const timer=window.setInterval(()=>{
    const current=sheet();if(!current||!canvas)return;
-   const state=sessions().some(s=>s.status==="waiting")?"waiting":sessions().some(s=>s.status==="error")?"failed":active()?"running":"idle";
-   if(current!==lastSheet||state!==lastState)frame=0;
-   if(current===lastSheet&&state===lastState&&current.frames.idle.length===1&&current.rows.running===current.rows.idle)return;
-   if(!reduced.matches||current!==lastSheet||state!==lastState)drawFrame(canvas,current,state,reduced.matches?0:frame++);
-   lastState=state;lastSheet=current;
-  },160);stops.push(()=>clearInterval(timer));
+   const state=performance.now()<movingUntil?movingState:hud()?.pet_animation??(hud()?.focus_running?"running":sessions().some(s=>s.status==="waiting")?"waiting":sessions().some(s=>s.status==="error")?"failed":active()?"running":"idle");
+   const changed=current!==lastSheet||state!==lastState;
+   const key=current.frames[state]?.length?state:"idle",count=current.frames[key].length;
+   if(changed){frame=0;lastFrameAt=performance.now();}
+   else {
+    if(reduced.matches||count===1||performance.now()-lastFrameAt<frameDuration(state,frame,count))return;
+    lastFrameAt+=frameDuration(state,frame,count);frame=(frame+1)%count;
+    if(performance.now()-lastFrameAt>500)lastFrameAt=performance.now();
+   }
+   drawFrame(canvas,current,state,frame);lastState=state;lastSheet=current;
+  },50);stops.push(()=>clearInterval(timer));
   await Promise.all([settings(),refreshQueue(),subscribe("fa://changed",()=>{void refreshQueue();void settings();}),load(),call<HudView>("hud_view").then(setHud),call<Session[]>("activity_sessions").then(setSessions),subscribe<HudView>("fa://hud",setHud),subscribe<Session[]>("fa://activity",setSessions),subscribe<{type:string}>("fa://pet",event=>{if(event.type==="reload")void load();})]);
   if(!disposed)await win.show(false);
  });
@@ -64,7 +72,7 @@ export default function Pet(){
   "-",{text:"Hide companion",action:()=>void call("pet_hide")},
  ]);};
  return <div ref={root} class="pet-companion" onContextMenu={event=>void menu(event)}>
-  <Show when={sheet()}>{current=><canvas ref={canvas} width={current().width} height={current().height} class="companion-sprite" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}} title={`${info()?.pet?.name??"Pet"} · drag to move`} onClick={event=>{if(!dragged)void menu(event);}}/>}</Show>
+  <Show when={sheet()}>{current=><canvas ref={canvas} width={current().width} height={current().height} class="companion-sprite" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}} title={`${info()?.pet?.name??"Pet"} · ${animationLabel(hud()?.pet_animation??"idle")} · drag to move`} onClick={event=>{if(!dragged)void menu(event);}}/>}</Show>
   <div class="panel companion-controls"><div class="companion-drag" title="Drag the pet or this header to move"><span class="drag-grip" role="img" aria-label="Drag to move" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}}>⠿</span><select aria-label="Companion mode" value={mode()} onChange={event=>void changeMode(event.currentTarget.value)}><option value="focus">Focus timer</option><option value="tasks">Task list</option></select><span class="spacer"/><time>{date().toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"short"})}</time><Btn icon="more" variant="icon" title="More options" onClick={event=>void menu(event)}/></div>
    <Show when={mode()==="focus"&&hud()?.task}><div class="thread-title ellipsis" title={hud()!.task!.title}>#1 {hud()!.task!.title}</div><Show when={hud()!.task!.next_step}><div class="faint ellipsis">{hud()!.task!.next_step}</div></Show><div class="row"><Btn icon={hud()?.focus_running?"pause":"play"} variant="primary" label={hud()?.focus_running?"Pause":"Start"} onClick={()=>void call("toggle_focus")}/><Btn icon="check" label="Done" title="Mark task done" onClick={()=>void call("complete_active")}/><span class="spacer"/><span class="mono faint">{hud()!.timer}</span></div></Show>
    <div class="row tight"><Btn icon="plus" label="Add task" onClick={()=>void open("capture")}/><Btn icon="list" label="Tasks" title="Open your task list" onClick={()=>void open("queue")}/><button type="button" class="btn ghost with-count" title="Agent activity" aria-label="Activity" aria-expanded={expanded()} aria-controls="activity-tray" onClick={()=>setExpanded(!expanded())}><Icon name="bell"/><span>Activity</span><Show when={active()}><span class="count">{active()}</span></Show></button></div>

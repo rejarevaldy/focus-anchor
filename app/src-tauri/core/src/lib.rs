@@ -19,3 +19,5 @@ pub mod hooks;
 pub mod petpacks;
 
 pub mod calendar;
+
+pub mod pet_motion;

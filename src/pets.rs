@@ -67,6 +67,13 @@ impl Sprite {
             height,
         })
     }
+    pub fn frame_count(&self, row: usize) -> usize {
+        self.frames
+            .get(row)
+            .filter(|frames| !frames.is_empty())
+            .unwrap_or(&self.frames[0])
+            .len()
+    }
     pub fn frame(&self, row: usize, index: usize) -> &Pixbuf {
         let row = self
             .frames

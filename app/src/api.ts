@@ -39,6 +39,7 @@ export type HudView = {
   banner: string;
   focus_running: boolean;
   companion_mode: string;
+  pet_animation: string;
   can_return: boolean;
   compact: boolean;
   pet_visible: boolean;
@@ -126,6 +127,10 @@ export const win = {
   async close() {
     if (IN_TAURI) await getCurrentWindow().close();
     else document.body.dataset.closed = "1";
+  },
+  async onMove(handler:(position:{x:number;y:number})=>void):Promise<UnlistenFn> {
+    if(!IN_TAURI)return ()=>{};
+    return getCurrentWindow().onMoved(event=>handler(event.payload));
   },
   async drag() {
     if (IN_TAURI) await getCurrentWindow().startDragging();

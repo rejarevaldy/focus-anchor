@@ -66,6 +66,26 @@ fn icon_button(icon: &str, title: &str, style: &str) -> gtk::Button {
     }
     widget
 }
+// Render to a fresh surface: older GTK/Cairo versions can abort when reading
+// the cached X11 window surface during a modal dialog's draw cycle.
+fn capture_widget(widget: &impl IsA<gtk::Widget>, path: &Path) -> Result<()> {
+    let size = widget.allocation();
+    let scale = widget.scale_factor().max(1);
+    let surface = gtk::cairo::ImageSurface::create(
+        gtk::cairo::Format::ARgb32,
+        size.width() * scale,
+        size.height() * scale,
+    )?;
+    let context = gtk::cairo::Context::new(&surface)?;
+    context.scale(scale as f64, scale as f64);
+    widget.draw(&context);
+    surface.flush();
+    let image =
+        gdk::pixbuf_get_from_surface(&surface, 0, 0, size.width() * scale, size.height() * scale)
+            .ok_or("Cannot capture widget")?;
+    image.savev(path, "png", &[])?;
+    Ok(())
+}
 fn dispose(widget: impl IsA<gtk::Widget>) {
     // GTK3 teardown invalidates widget state. Consume the handle and never query it afterward.
     unsafe {
@@ -106,6 +126,7 @@ struct Animation {
     sprite: Sprite,
     index: usize,
     last_row: usize,
+    last_frame: Instant,
 }
 pub struct View {
     app: gtk::Application,
@@ -138,6 +159,7 @@ pub struct View {
     pet_cards: gtk::Box,
     activity: gtk::Button,
     animation: RefCell<Option<Animation>>,
+    pet_motion: RefCell<focus_anchor_core::pet_motion::Animator>,
     sessions: RefCell<Vec<Session>>,
     receiver: RefCell<mpsc::Receiver<Vec<Session>>>,
     stop: Arc<AtomicBool>,
@@ -451,6 +473,7 @@ impl View {
             pet_cards,
             activity,
             animation: RefCell::new(None),
+            pet_motion: RefCell::new(focus_anchor_core::pet_motion::Animator::default()),
             sessions: RefCell::new(vec![]),
             receiver: RefCell::new(receiver),
             stop,
@@ -674,6 +697,10 @@ impl View {
                         v.dragging.set(true);
                     }
                     if v.dragging.get() {
+                        v.pet_motion.borrow_mut().moving(
+                            wx as f64 + (nx - x) - v.pet.position().0 as f64,
+                            v.started.elapsed().as_secs_f64(),
+                        );
                         v.pet
                             .move_(wx + (nx - x).round() as i32, wy + (ny - y).round() as i32);
                     }
@@ -1903,6 +1930,7 @@ impl View {
                         sprite,
                         index: 0,
                         last_row: 0,
+                        last_frame: Instant::now(),
                     });
                 }
                 Err(e) => self.fail(e),
@@ -2631,6 +2659,9 @@ impl View {
         let result = self.store.borrow_mut().complete(id);
         match result {
             Ok(()) => {
+                self.pet_motion
+                    .borrow_mut()
+                    .completed(self.started.elapsed().as_secs_f64());
                 self.refresh();
                 if restore && self.mode.active_id().as_deref() != Some("tasks") {
                     self.return_work();
@@ -2737,19 +2768,39 @@ impl View {
             self.timebox_finished();
         }
         self.update_timer_label();
-        if self.prefs.borrow()["animate"] != false {
-            let row = sessions::animation_row(&self.sessions.borrow(), self.timer.borrow().running);
-            if let Some(animation) = self.animation.borrow_mut().as_mut() {
-                if row != animation.last_row {
-                    animation.index = 0;
-                    animation.last_row = row;
-                } else {
-                    animation.index = animation.index.wrapping_add(1);
+        let state = self.pet_motion.borrow_mut().update(
+            &self.sessions.borrow(),
+            self.timer.borrow().running,
+            self.started.elapsed().as_secs_f64(),
+        );
+        let row = state.row();
+        if let Some(animation) = self.animation.borrow_mut().as_mut() {
+            let changed = row != animation.last_row;
+            if changed {
+                animation.index = 0;
+                animation.last_row = row;
+                animation.last_frame = Instant::now();
+            } else if self.prefs.borrow()["animate"] != false
+                && animation.last_frame.elapsed().as_millis()
+                    >= state.frame_ms(animation.index, animation.sprite.frame_count(row)) as u128
+            {
+                animation.last_frame += Duration::from_millis(
+                    state.frame_ms(animation.index, animation.sprite.frame_count(row)),
+                );
+                animation.index = (animation.index + 1) % animation.sprite.frame_count(row);
+                if animation.last_frame.elapsed() > Duration::from_millis(500) {
+                    animation.last_frame = Instant::now();
                 }
-                let frame = animation.sprite.frame(row, animation.index);
-                if self.image.pixbuf().as_ref() != Some(frame) {
-                    self.image.set_from_pixbuf(Some(frame));
-                }
+            }
+            let frame = animation.sprite.frame(row, animation.index);
+            if self.image.pixbuf().as_ref() != Some(frame) {
+                self.image.set_from_pixbuf(Some(frame));
+            }
+            if changed {
+                self.image.set_tooltip_text(Some(&format!(
+                    "{} · drag to move · click for actions",
+                    state.label()
+                )));
             }
         }
         if self.ticks.get().is_multiple_of(8) {
@@ -3004,12 +3055,7 @@ impl View {
                         if let Ok(dialog) = window.downcast::<gtk::Dialog>()
                             && dialog.title().as_deref() == Some("New task")
                         {
-                            if let Some(window) = dialog.window() {
-                                let a = dialog.allocation();
-                                if let Some(image) = window.pixbuf(0, 0, a.width(), a.height()) {
-                                    let _ = image.savev(&capture_path, "png", &[]);
-                                }
-                            }
+                            let _ = capture_widget(&dialog, &capture_path);
                             dialog.response(gtk::ResponseType::Accept);
                         }
                     }
@@ -3160,14 +3206,7 @@ impl View {
                             let picker = dialog.clone();
                             let image_path = picker_path.clone();
                             glib::timeout_add_local_once(Duration::from_millis(200), move || {
-                                if let Some(window) = picker.window() {
-                                    let size = picker.allocation();
-                                    if let Some(image) =
-                                        window.pixbuf(0, 0, size.width(), size.height())
-                                    {
-                                        let _ = image.savev(&image_path, "png", &[]);
-                                    }
-                                }
+                                let _ = capture_widget(&picker, &image_path);
                                 picker.response(gtk::ResponseType::Cancel);
                             });
                         }
@@ -3263,6 +3302,64 @@ impl View {
                     eprintln!("Smoke import: {e}");
                     checks.push(("Import/render", false));
                 }
+                let saved_sessions = v.sessions.borrow().clone();
+                let saved_running = v.timer.borrow().running;
+                for (name, status, action, manual, row) in [
+                    ("Pet works during manual focus", "idle", "", true, 7),
+                    (
+                        "Pet works during agent activity",
+                        "running",
+                        "Read",
+                        false,
+                        7,
+                    ),
+                    ("Pet waits for input", "waiting", "", false, 6),
+                    ("Pet shows failed activity", "error", "", false, 5),
+                    (
+                        "Pet reviews test results",
+                        "running",
+                        "Running tests",
+                        false,
+                        8,
+                    ),
+                ] {
+                    *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
+                    *v.sessions.borrow_mut() = vec![Session {
+                        id: "pose-test".into(),
+                        source: "Codex".into(),
+                        title: "Pose test".into(),
+                        status: status.into(),
+                        action: action.into(),
+                        observed: sessions::now(),
+                    }];
+                    v.timer.borrow_mut().running = manual;
+                    v.tick();
+                    checks.push((
+                        name,
+                        v.animation
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|a| a.last_row == row)
+                            && v.image.pixbuf().is_some(),
+                    ));
+                }
+                *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
+                v.sessions.borrow_mut().clear();
+                v.timer.borrow_mut().running = false;
+                v.pet_motion
+                    .borrow_mut()
+                    .completed(v.started.elapsed().as_secs_f64());
+                v.tick();
+                checks.push((
+                    "Pet celebrates a completed task",
+                    v.animation
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|a| a.last_row == 4),
+                ));
+                *v.sessions.borrow_mut() = saved_sessions;
+                v.timer.borrow_mut().running = saved_running;
+                *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
                 let weak = Rc::downgrade(&v);
                 glib::timeout_add_local_once(Duration::from_secs(2), move || {
                     if let Some(v) = weak.upgrade() {
@@ -3270,14 +3367,7 @@ impl View {
                             "Frame remains visible after animation",
                             v.image.pixbuf().is_some(),
                         ));
-                        if let Some(window) = v.queue.window() {
-                            let allocation = v.queue.allocation();
-                            if let Some(image) =
-                                window.pixbuf(0, 0, allocation.width(), allocation.height())
-                            {
-                                let _ = image.savev(dir.join("queue.png"), "png", &[]);
-                            }
-                        }
+                        let _ = capture_widget(&v.queue, &dir.join("queue.png"));
                         let _ = v.screenshot(&dir.join("pet.png"));
                         let passed = checks.iter().all(|(_, ok)| *ok);
                         let report=checks.iter().map(|(name,ok)|json!({"name":name,"status":if *ok{"passed"}else{"failed"}})).collect::<Vec<_>>();
@@ -3293,13 +3383,7 @@ impl View {
         });
     }
     pub fn screenshot(&self, path: &Path) -> Result<()> {
-        if let Some(window) = self.pet.window() {
-            let allocation = self.pet.allocation();
-            if let Some(image) = window.pixbuf(0, 0, allocation.width(), allocation.height()) {
-                image.savev(path, "png", &[])?;
-            }
-        }
-        Ok(())
+        capture_widget(&self.pet, path)
     }
 }
 fn open_thread(id: &str) {

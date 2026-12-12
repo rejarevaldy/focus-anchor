@@ -68,6 +68,7 @@ function hud(): HudView {
     tone,
     progress: 0.29,
     banner: params.get("banner") ?? "",
+    pet_animation: focusRunning&&companionMode!=="tasks"?"running":"idle",
     companion_mode: companionMode,
     focus_running: focusRunning && companionMode!=="tasks" && tone === "running",
     can_return: true,

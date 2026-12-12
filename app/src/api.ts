@@ -16,6 +16,7 @@ export type Task = {
   bucket: string;
   position: number;
   due_time: string;
+  scheduled_date: string;
   last_work_window_id: number | null;
   last_work_window_title: string;
   created_at: string;
@@ -37,6 +38,7 @@ export type HudView = {
   progress: number;
   banner: string;
   focus_running: boolean;
+  companion_mode: string;
   can_return: boolean;
   compact: boolean;
   pet_visible: boolean;

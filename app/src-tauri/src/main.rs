@@ -54,10 +54,17 @@ fn main() {
                         return;
                     }
                     let ids = app.state::<Mutex<Hotkeys>>();
-                    let ids = ids.lock().map(|h| (h.capture, h.sela)).unwrap_or((None, None));
+                    let ids = ids
+                        .lock()
+                        .map(|h| (h.capture, h.sela))
+                        .unwrap_or((None, None));
                     let sela = Some(shortcut.id()) == ids.1;
                     if sela || Some(shortcut.id()) == ids.0 {
-                        let params = if sela { vec![("sela", "1".to_string())] } else { vec![] };
+                        let params = if sela {
+                            vec![("sela", "1".to_string())]
+                        } else {
+                            vec![]
+                        };
                         run_effects(app, vec![Effect::Open("capture", params)]);
                     }
                 })
@@ -97,6 +104,7 @@ fn main() {
             commands::timebox_action,
             commands::overlay_action,
             commands::queue_view,
+            commands::calendar_view,
             commands::done_view,
             commands::queue_op,
             commands::quick_add,
@@ -180,7 +188,8 @@ fn main() {
                     let ctl = activity_handle.state::<Controller>();
                     let changed = {
                         let mut current = ctl.activity.lock().unwrap_or_else(|e| e.into_inner());
-                        let changed = !focus_anchor_core::activity::same_display(&current, &sessions);
+                        let changed =
+                            !focus_anchor_core::activity::same_display(&current, &sessions);
                         *current = sessions.clone();
                         changed
                     };
@@ -202,7 +211,9 @@ fn main() {
                         .get_bool_setting("bb_monitor_enabled");
                     if enabled {
                         if let Some(snap) = watcher.poll() {
-                            bb_handle.state::<Controller>().handle_snapshot(&bb_handle, snap);
+                            bb_handle
+                                .state::<Controller>()
+                                .handle_snapshot(&bb_handle, snap);
                         }
                     }
                     std::thread::sleep(Duration::from_secs(1));
@@ -214,7 +225,10 @@ fn main() {
         .expect("error while building Focus Anchor")
         .run(|_app, event| {
             // Closing the queue or a dialog must not quit: the HUD and tray keep running.
-            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
                 api.prevent_exit();
             }
         });
@@ -226,13 +240,21 @@ fn dispatch_action(app: &AppHandle, action: Option<cli::Action>) {
         Some(cli::Action::Sela) => vec![Effect::Open("capture", vec![("sela", "1".into())])],
         Some(cli::Action::Queue) => vec![Effect::Open("queue", vec![])],
         Some(cli::Action::Pets) => vec![Effect::Open("pets", vec![])],
-        Some(cli::Action::Activity) => vec![Effect::Open("activity", vec![])],
+        Some(cli::Action::Activity) => {
+            vec![Effect::Open("queue", vec![("tab", "activity".into())])]
+        }
+        Some(cli::Action::Calendar) => {
+            vec![Effect::Open("queue", vec![("tab", "calendar".into())])]
+        }
         Some(cli::Action::Quit) => {
             app.exit(0);
             return;
         }
         Some(cli::Action::Show) | None => {
-            if let Some(window) = app.get_webview_window("pet").or_else(|| app.get_webview_window("hud")) {
+            if let Some(window) = app
+                .get_webview_window("pet")
+                .or_else(|| app.get_webview_window("hud"))
+            {
                 let _ = window.show();
             }
             return;
@@ -267,7 +289,11 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
             Effect::PetVisible(show) => {
                 app.state::<Controller>().lock().pet_visible = show;
                 if show {
-                    let pos = app.state::<Controller>().lock().store.get_setting("pet_pos");
+                    let pos = app
+                        .state::<Controller>()
+                        .lock()
+                        .store
+                        .get_setting("pet_pos");
                     match app.get_webview_window("pet") {
                         Some(w) => {
                             let _ = w.show();
@@ -369,7 +395,8 @@ fn register_hotkeys(app: &AppHandle, combo: &str) {
         }
         if failed {
             let ctl = app.state::<Controller>();
-            ctl.lock().flash(tr("banner.hotkey_failed", &[("combo", combo)]), 8.0);
+            ctl.lock()
+                .flash(tr("banner.hotkey_failed", &[("combo", combo)]), 8.0);
             ctl.broadcast(app, false);
         }
     }

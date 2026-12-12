@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use focus_anchor_core::store::parse_pos;
 use serde_json::json;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -59,6 +61,7 @@ fn spec(kind: &str) -> Spec {
         },
         "pets" => dialog(460.0, 460.0),
         "activity" => dialog(560.0, 520.0),
+        "calendar" => dialog(560.0, 600.0),
         "capture" => dialog(520.0, 320.0),
         "step" => dialog(460.0, 180.0),
         "notes" => dialog(540.0, 460.0),
@@ -108,7 +111,10 @@ fn default_position(app: &AppHandle, kind: &str, sp: &Spec) -> Option<(f64, f64)
     let z = mon.size().to_logical::<f64>(s);
     match kind {
         "hud" => Some((p.x + z.width - sp.width - 20.0, p.y + 18.0)),
-        "pet" => Some((p.x + z.width - sp.width - 20.0, p.y + z.height - sp.height - 140.0)),
+        "pet" => Some((
+            p.x + z.width - sp.width - 20.0,
+            p.y + z.height - sp.height - 140.0,
+        )),
         _ => None,
     }
 }
@@ -122,8 +128,10 @@ pub fn open(
     saved_pos: Option<String>,
 ) -> Option<WebviewWindow> {
     let sp = spec(kind);
-    let param_obj: serde_json::Map<String, serde_json::Value> =
-        params.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let param_obj: serde_json::Map<String, serde_json::Value> = params
+        .iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect();
 
     if sp.single {
         if let Some(existing) = find(app, kind).into_iter().next() {
@@ -190,6 +198,9 @@ pub fn open(
 }
 
 /// Saved positions are logical pixels so they survive DPI changes.
-pub fn logical_pos(window: &tauri::Window, pos: &tauri::PhysicalPosition<i32>) -> LogicalPosition<f64> {
+pub fn logical_pos(
+    window: &tauri::Window,
+    pos: &tauri::PhysicalPosition<i32>,
+) -> LogicalPosition<f64> {
     pos.to_logical(window.scale_factor().unwrap_or(1.0))
 }

@@ -111,7 +111,9 @@ fn run(args: Vec<String>) -> store::Result<()> {
             std::env::set_var("XDG_DATA_HOME", dir.join("share"));
         }
     }
-    let command = if args.iter().any(|a| a == "--queue") {
+    let command = if args.iter().any(|a| a == "--calendar") {
+        "CALENDAR"
+    } else if args.iter().any(|a| a == "--queue") {
         "QUEUE"
     } else if args.iter().any(|a| a == "--capture") {
         "CAPTURE"

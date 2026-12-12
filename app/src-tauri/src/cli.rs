@@ -12,6 +12,7 @@ pub enum Action {
     Queue,
     Pets,
     Activity,
+    Calendar,
     Show,
     Quit,
 }
@@ -30,6 +31,7 @@ USAGE: focus-anchor [FLAG]
   --queue           open the queue window
   --pets            choose or import a pet
   --agents          open the activity list
+  --calendar        open the task calendar
   --list-pets       list available packages
   --import-pet PATH import a local pet package
   --status          print the active #1 task
@@ -48,6 +50,7 @@ pub fn action_from_args<'a>(args: impl Iterator<Item = &'a str>) -> Option<Actio
             "--queue" => Some(Action::Queue),
             "--pets" => Some(Action::Pets),
             "--agents" => Some(Action::Activity),
+            "--calendar" => Some(Action::Calendar),
             "--quit" => Some(Action::Quit),
             "--show" => Some(Action::Show),
             _ => action,
@@ -145,12 +148,21 @@ pub fn handle() -> Outcome {
                     } else {
                         format!(" -> {}", t.next_step)
                     };
-                    let n = store.list_tasks("today").map(|v| v.len()).unwrap_or(0).to_string();
+                    let n = store
+                        .list_tasks("today")
+                        .map(|v| v.len())
+                        .unwrap_or(0)
+                        .to_string();
                     println!(
                         "{}",
                         tr(
                             "cli.status",
-                            &[("kind", &t.kind), ("title", &t.title), ("step", &step), ("n", &n)]
+                            &[
+                                ("kind", &t.kind),
+                                ("title", &t.title),
+                                ("step", &step),
+                                ("n", &n)
+                            ]
                         )
                     );
                 }

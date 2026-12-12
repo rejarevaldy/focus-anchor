@@ -13,6 +13,23 @@ and [Pets controls](https://learn.chatgpt.com/docs/pets).
 
 ## Task management
 
+The companion has two modes, selected in its header:
+
+- **Focus timer** shows the active task, next step, and Start/Pause controls.
+- **Task list** shows today's tasks with quick **Done** and **Edit** buttons. Switching to this mode pauses the timer and focus reminders.
+
+Each task also has a menu for Start focus, subtasks, moving to Inbox, and deleting with confirmation.
+
+The current date stays visible. **Tasks** opens your task list; **Activity** opens
+BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
+or Calendar in Tasks/More to browse scheduled work. Drag the pet or the grip in its
+header to move the companion; the position is saved across restarts.
+
+New tasks need only a title. Task type, queue, and scheduled date have persistent
+labels; next step, due time, and notes are under **More details**. Future tasks
+are saved in Inbox and appear on the calendar. Completed tasks appear on their
+completion date.
+
 - Always-on-top task HUD, next step, Start/Pause timer, and quick capture.
 - Today, Inbox, and completed tasks; focus, reorder, edit, and move tasks.
 - Sela interruptions restore the previous task when the interruption is done.
@@ -45,11 +62,12 @@ Both `focus-anchor` and `achor` start the same native application.
 
 ```sh
 focus-anchor                 # HUD and companion controls
-focus-anchor --queue         # Today / Inbox / Done / Agents / Settings
+focus-anchor --queue         # Today / Inbox / Done / Activity / Calendar / Settings
 focus-anchor --capture       # Quick capture
 focus-anchor --sela          # Urgent interruption
 focus-anchor --pets          # Import or select a pet
 focus-anchor --agents        # Agent sessions
+focus-anchor --calendar      # Tasks by date
 focus-anchor --no-pet        # Task manager only
 focus-anchor --status        # Current task
 focus-anchor --week          # Completed tasks this week

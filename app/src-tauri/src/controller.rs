@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 use focus_anchor_core::bb::{BBSnapshot, BBThread};
 use focus_anchor_core::i18n::{set_language, tr};
 use focus_anchor_core::pets::discover_pets;
-use focus_anchor_core::{DetourGuard, GuardConfig, GuardState, Store, Subtask, Task, TaskThreadLink};
+use focus_anchor_core::{
+    DetourGuard, GuardConfig, GuardState, Store, Subtask, Task, TaskThreadLink,
+};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{bb_io, winsys};
@@ -42,6 +44,7 @@ pub struct HudView {
     pub progress: f64,
     pub banner: String,
     pub focus_running: bool,
+    pub companion_mode: String,
     pub can_return: bool,
     pub compact: bool,
     pub pet_visible: bool,
@@ -152,18 +155,33 @@ impl Inner {
         let (timer, tone) = match &self.detour {
             Some((label, kind)) => (
                 label.clone(),
-                if kind == "entertainment" { "fun" } else { "chat" }.to_string(),
+                if kind == "entertainment" {
+                    "fun"
+                } else {
+                    "chat"
+                }
+                .to_string(),
             ),
             None => (
                 fmt_mmss(remaining.round() as i64),
-                if self.focus_running { "running" } else { "paused" }.to_string(),
+                if self.focus_running {
+                    "running"
+                } else {
+                    "paused"
+                }
+                .to_string(),
             ),
         };
-        if self.banner_until.map(|u| Instant::now() >= u).unwrap_or(true) {
+        if self
+            .banner_until
+            .map(|u| Instant::now() >= u)
+            .unwrap_or(true)
+        {
             self.banner.clear();
             self.banner_until = None;
         }
         HudView {
+            companion_mode: self.store.get_setting("companion_mode"),
             can_return: self.resolve_return_window(task.as_ref()).is_some(),
             depth: self.store.interrupt_stack_depth().unwrap_or(0),
             task,
@@ -199,7 +217,10 @@ impl Inner {
         if self.bb.active.is_empty() {
             lines.push(tr("pet.bb_none", &[]));
         } else {
-            lines.push(tr("pet.bb_running", &[("n", &self.bb.active.len().to_string())]));
+            lines.push(tr(
+                "pet.bb_running",
+                &[("n", &self.bb.active.len().to_string())],
+            ));
             lines.extend(self.bb.active.iter().take(3).map(|t| clip(&t.title, 44)));
         }
         if let Some(t) = self.active() {
@@ -208,7 +229,14 @@ impl Inner {
         lines.join("\n")
     }
 
-    fn pet_reaction(&self, state: &str, message: String, duration: f64, bubble: f64, style: &str) -> Effect {
+    fn pet_reaction(
+        &self,
+        state: &str,
+        message: String,
+        duration: f64,
+        bubble: f64,
+        style: &str,
+    ) -> Effect {
         Effect::Pet(json!({
             "type": "reaction", "state": state, "message": message,
             "duration": duration, "bubble": bubble, "style": style
@@ -240,7 +268,13 @@ impl Inner {
         self.sync_pet("", fx);
     }
 
-    fn after_complete(&mut self, done: Option<Task>, resumed: Option<Task>, title: &str, fx: &mut Vec<Effect>) {
+    fn after_complete(
+        &mut self,
+        done: Option<Task>,
+        resumed: Option<Task>,
+        title: &str,
+        fx: &mut Vec<Effect>,
+    ) {
         self.timebox_remaining = self.timebox_seconds() as f64;
         self.guard.reset_detour();
         self.detour = None;
@@ -325,19 +359,25 @@ impl Inner {
         description: &str,
         as_sela: bool,
         to_inbox: bool,
+        date: &str,
     ) -> Result<(), String> {
+        focus_anchor_core::calendar::validate_date(date).map_err(|e| e.to_string())?;
         if as_sela {
             let (new_t, prev) = self
                 .store
-                .interrupt_with_new_task(title, kind, next_step, due_time, description)
+                .interrupt_with_new_task_on(title, kind, next_step, due_time, description, date)
                 .map_err(|e| e.to_string())?;
+            let _ = self.store.set_setting("companion_mode", "focus");
             self.timebox_remaining = self.timebox_seconds() as f64;
             self.focus_running = true;
             self.last_tick = Instant::now();
             self.guard.reset_detour();
             self.detour = None;
             let msg = match prev {
-                Some(p) => tr("banner.sela_active", &[("new", &new_t.title), ("prev", &p.title)]),
+                Some(p) => tr(
+                    "banner.sela_active",
+                    &[("new", &new_t.title), ("prev", &p.title)],
+                ),
                 None => tr("banner.started", &[("title", &new_t.title)]),
             };
             self.flash(msg, 5.0);
@@ -345,14 +385,38 @@ impl Inner {
             let bucket = if to_inbox { "inbox" } else { "today" };
             let t = self
                 .store
-                .add_task(title, kind, next_step, bucket, due_time, false, description)
+                .add_task_on(
+                    title,
+                    kind,
+                    next_step,
+                    bucket,
+                    due_time,
+                    false,
+                    description,
+                    date,
+                )
                 .map_err(|e| e.to_string())?;
-            let key = if to_inbox {
+            let key = if t.bucket == "inbox" {
                 "banner.added_inbox"
             } else {
                 "banner.added_today"
             };
             self.flash(tr(key, &[("title", &t.title)]), 4.0);
+        }
+        Ok(())
+    }
+
+    pub fn focus_task(&mut self, id: i64) -> Result<(), String> {
+        let previous = self.active().map(|task| task.id);
+        self.store
+            .bring_to_top(id)
+            .map_err(|error| error.to_string())?;
+        if previous != Some(id) {
+            self.focus_running = false;
+            self.timebox_remaining = self.timebox_seconds() as f64;
+            self.last_tick = Instant::now();
+            self.guard.reset_detour();
+            self.detour = None;
         }
         Ok(())
     }
@@ -424,14 +488,19 @@ impl Inner {
         }
 
         let window = winsys::get_active_window();
-        let is_own = window.as_ref().map(|w| w.pid == std::process::id()).unwrap_or(false);
+        let is_own = window
+            .as_ref()
+            .map(|w| w.pid == std::process::id())
+            .unwrap_or(false);
         let secs = self.now_secs();
         let result = self.guard.tick(secs, window, is_own, self.focus_running);
         match result.state {
             GuardState::Work => {
                 if let (Some(task), Some(win)) = (self.active(), result.window.as_ref()) {
                     if task.last_work_window_id != Some(win.window_id) {
-                        let _ = self.store.set_task_work_window(task.id, win.window_id, &win.title);
+                        let _ = self
+                            .store
+                            .set_task_work_window(task.id, win.window_id, &win.title);
                     }
                 }
                 self.detour = None;
@@ -451,7 +520,10 @@ impl Inner {
                 self.sync_pet(&result.category, fx);
             }
             GuardState::Snoozed => {
-                self.detour = Some((format!("+{}", fmt_mmss(result.remaining_seconds)), "chat".into()));
+                self.detour = Some((
+                    format!("+{}", fmt_mmss(result.remaining_seconds)),
+                    "chat".into(),
+                ));
                 self.sync_pet("chat", fx);
             }
             GuardState::TriggerOverlay => {
@@ -477,12 +549,22 @@ impl Inner {
 
     fn card_subtitle(&self, tid: &str, status: &str) -> String {
         match self.store.find_task_for_thread(tid).ok().flatten() {
-            Some(t) => tr("pet.task_prefix", &[("title", &clip(&t.title, 26)), ("status", status)]),
+            Some(t) => tr(
+                "pet.task_prefix",
+                &[("title", &clip(&t.title, 26)), ("status", status)],
+            ),
             None => tr("pet.click_open", &[("status", status)]),
         }
     }
 
-    fn card(&self, prefix: &str, kind: &str, t: &BBThread, status_key: &str, dismissible: bool) -> PetCard {
+    fn card(
+        &self,
+        prefix: &str,
+        kind: &str,
+        t: &BBThread,
+        status_key: &str,
+        dismissible: bool,
+    ) -> PetCard {
         PetCard {
             key: format!("{prefix}:{}", t.id),
             kind: kind.into(),
@@ -497,7 +579,11 @@ impl Inner {
     /// Returns true when stored data changed (thread titles).
     pub fn on_snapshot(&mut self, snap: BBSnapshot, fx: &mut Vec<Effect>) -> bool {
         self.bb = snap.clone();
-        let detour_kind = self.detour.as_ref().map(|(_, k)| k.clone()).unwrap_or_default();
+        let detour_kind = self
+            .detour
+            .as_ref()
+            .map(|(_, k)| k.clone())
+            .unwrap_or_default();
         self.sync_pet(&detour_kind, fx);
 
         let mut titles = HashMap::new();
@@ -511,7 +597,8 @@ impl Inner {
                 titles.insert(t.id.clone(), t.title.clone());
             }
         }
-        let changed = !titles.is_empty() && self.store.update_thread_titles(&titles).unwrap_or(0) > 0;
+        let changed =
+            !titles.is_empty() && self.store.update_thread_titles(&titles).unwrap_or(0) > 0;
         let unresolved = self.store.list_unresolved_thread_ids().unwrap_or_default();
         if !unresolved.is_empty() && !self.resolving {
             self.resolving = true;
@@ -561,7 +648,9 @@ impl Inner {
             return;
         }
         let show = !self.pet_visible;
-        let _ = self.store.set_setting("pet_enabled", if show { "1" } else { "0" });
+        let _ = self
+            .store
+            .set_setting("pet_enabled", if show { "1" } else { "0" });
         fx.push(Effect::PetVisible(show));
         if show {
             fx.push(self.pet_reaction("waving", self.pet_status_summary(), 2.5, 6.0, "info"));
@@ -569,11 +658,13 @@ impl Inner {
     }
 
     pub fn save_settings(&mut self, values: &HashMap<String, String>, fx: &mut Vec<Effect>) {
+        let old_timebox = self.store.get_setting("timebox_minutes");
         let old_lang = self.store.get_setting("language");
         let old_pet = self.store.get_setting("pet_id");
         let old_hotkey = self.store.get_setting("capture_hotkey");
         let old_autostart = self.store.get_bool_setting("autostart");
         let allowed = [
+            "companion_mode",
             "timebox_minutes",
             "max_active_today",
             "guard_enabled",
@@ -593,8 +684,13 @@ impl Inner {
                 let _ = self.store.set_setting(k, v.trim());
             }
         }
+        if self.store.get_setting("companion_mode") == "tasks" {
+            self.focus_running = false;
+            self.detour = None;
+            fx.push(Effect::Close("overlay"));
+        }
         self.guard.update_config(guard_config(&self.store));
-        if !self.focus_running {
+        if !self.focus_running && old_timebox != self.store.get_setting("timebox_minutes") {
             self.timebox_remaining = self.timebox_seconds() as f64;
         }
         if self.store.get_setting("pet_id") != old_pet {

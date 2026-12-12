@@ -13,6 +13,7 @@ import Overlay from "./views/Overlay";
 import Pet from "./views/Pet";
 import Pets from "./views/Pets";
 import Activity from "./views/Activity";
+import Calendar from "./views/Calendar";
 
 const VIEWS: Record<string, Component<{ params: Record<string, string> }>> = {
   hud: Hud,
@@ -28,6 +29,7 @@ const VIEWS: Record<string, Component<{ params: Record<string, string> }>> = {
   pet: Pet,
   pets: Pets,
   activity: Activity,
+  calendar: Calendar,
 };
 
 async function start() {

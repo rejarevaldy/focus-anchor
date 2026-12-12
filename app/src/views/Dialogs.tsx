@@ -1,7 +1,7 @@
 import { For, Show, createResource, createSignal, type JSX } from "solid-js";
 import { call, win, type Task, type TaskCard } from "../api";
 import { t } from "../i18n";
-import { Btn, KindPicker, autoGrow, useEscape, useFitWindow } from "../ui";
+import { Btn, autoGrow, useEscape, useFitWindow } from "../ui";
 
 /** Shared frame for the small task dialogs. */
 function Dialog(props: { width: number; title: string; heading?: string; children: JSX.Element; onEnter?: () => void }) {
@@ -9,14 +9,15 @@ function Dialog(props: { width: number; title: string; heading?: string; childre
   useFitWindow(() => panel, { width: props.width, center: true });
   useEscape(() => void win.close());
   const onKey = (e: KeyboardEvent) => {
-    const inTextarea = (e.target as HTMLElement).tagName === "TEXTAREA";
-    if (props.onEnter && e.key === "Enter" && (!inTextarea || e.ctrlKey)) {
+    const target=e.target as HTMLElement;
+    const textInput=target.tagName==="INPUT"&&(target as HTMLInputElement).type==="text";
+    if (props.onEnter && e.key === "Enter" && (textInput || e.ctrlKey)) {
       e.preventDefault();
       props.onEnter();
     }
   };
   return (
-    <div ref={panel} class="panel dialog" style={{ width: `${props.width}px` }} onKeyDown={onKey}>
+    <div ref={panel} class="panel dialog task-editor" style={{ width: `${props.width}px` }} onKeyDown={onKey}>
       <div class="dialog-head">
         <span class="title">{props.title}</span>
         <Show when={props.heading}>
@@ -151,41 +152,31 @@ export function EditTask(props: { params: Record<string, string> }) {
   const id = Number(props.params.task_id);
   const [task] = createResource(() => call<TaskCard | null>("get_task", { id }));
   const [kind, setKind] = createSignal<string | null>(null);
+  const [error,setError]=createSignal("");
+  const [saving,setSaving]=createSignal(false);
   const v: Record<string, string> = {};
   const save = async () => {
     const tk = task();
-    if (!tk) return;
-    await call("update_task", {
-      id,
-      title: (v.title ?? tk.title).trim() || tk.title,
-      kind: kind() ?? tk.kind,
-      next_step: v.step ?? tk.next_step,
-      due_time: v.due ?? tk.due_time,
-      description: v.desc ?? tk.description,
-    });
-    await win.close();
+    if (!tk||saving()) return;
+    if(!(v.title??tk.title).trim()){setError("Enter a task title to continue.");return;}
+    const due=v.due??tk.due_time;
+    if(due&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(due)){setError("Enter the due time as HH:MM, for example 14:00.");return;}
+    setSaving(true);setError("");
+    try {
+      await call("update_task", {id,title:(v.title??tk.title).trim(),kind:kind()??tk.kind,next_step:v.step??tk.next_step,due_time:due,scheduled_date:v.date??tk.scheduled_date,description:v.desc??tk.description});
+      await win.close();
+    }catch(error){setError(String(error));}finally{setSaving(false);}
   };
-  return (
-    <Show when={task()}>
-      <Dialog width={520} title={t("edit.title")} onEnter={() => void save()}>
-        <span class="field-label">{t("edit.title_label")}</span>
-        <input ref={focusSoon} class="input large" value={task()!.title} onInput={(e) => (v.title = e.currentTarget.value)} />
-        <div class="row">
-          <KindPicker value={kind() ?? task()!.kind} onChange={setKind} />
-          <span class="spacer" />
-          <span class="field-label" style={{ margin: 0 }}>{t("edit.due_label")}</span>
-          <input class="input narrow" placeholder={t("capture.due_placeholder")} value={task()!.due_time} onInput={(e) => (v.due = e.currentTarget.value)} />
-        </div>
-        <span class="field-label">{t("edit.step_label")}</span>
-        <input class="input" placeholder={t("edit.step_placeholder")} value={task()!.next_step} onInput={(e) => (v.step = e.currentTarget.value)} />
-        <span class="field-label">{t("edit.desc_label")}</span>
-        <textarea ref={(el) => autoGrow(el, 96, 180)} class="textarea" value={task()!.description} onInput={(e) => (v.desc = e.currentTarget.value)} />
-        <div class="dialog-foot">
-          <span class="spacer" />
-          <Btn variant="ghost" label={t("common.cancel")} onClick={() => void win.close()} />
-          <Btn variant="primary" label={t("common.save")} onClick={() => void save()} />
-        </div>
-      </Dialog>
-    </Show>
-  );
+  return <Show when={task()}><Dialog width={480} title="Edit task" heading="Update the plan without losing your place." onEnter={()=>void save()}>
+    <label class="form-field" for="edit-title"><span class="field-label">Task title</span><input id="edit-title" ref={focusSoon} class="input large" value={task()!.title} onInput={e=>(v.title=e.currentTarget.value)}/></label>
+    <div class="form-columns">
+      <label class="form-field" for="edit-kind"><span class="field-label">Task type</span><select id="edit-kind" class="select" value={kind()??task()!.kind} onChange={e=>setKind(e.currentTarget.value)}><option value="support">Quick task</option><option value="major">Focus session</option></select></label>
+      <label class="form-field" for="edit-date"><span class="field-label">Scheduled date</span><input id="edit-date" class="input" type="date" value={task()!.scheduled_date} onInput={e=>(v.date=e.currentTarget.value)}/></label>
+    </div>
+    <label class="form-field" for="edit-step"><span class="field-label">Next step</span><input id="edit-step" class="input" placeholder="A small action to help you get started" value={task()!.next_step} onInput={e=>(v.step=e.currentTarget.value)}/></label>
+    <label class="form-field" for="edit-due"><span class="field-label">Due time · optional</span><input id="edit-due" class="input" type="time" value={task()!.due_time} onInput={e=>(v.due=e.currentTarget.value)}/></label>
+    <label class="form-field" for="edit-notes"><span class="field-label">Notes</span><textarea id="edit-notes" ref={el=>autoGrow(el,76,140)} class="textarea" value={task()!.description} onInput={e=>(v.desc=e.currentTarget.value)}/></label>
+    <Show when={error()}><div class="form-error" role="alert">{error()}</div></Show>
+    <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" label={saving()?"Saving…":"Save changes"} disabled={saving()} onClick={()=>void save()}/></div>
+  </Dialog></Show>;
 }

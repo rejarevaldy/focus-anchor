@@ -17,3 +17,5 @@ pub use store::{Store, Subtask, Task, TaskThreadLink};
 pub mod activity;
 pub mod hooks;
 pub mod petpacks;
+
+pub mod calendar;

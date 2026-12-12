@@ -66,37 +66,3 @@ pub fn activate(id: u32) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     conn.flush().map_err(|e| e.to_string())
 }
-pub fn classify(title: &str, class: &str, chat: &str, entertainment: &str) -> Option<bool> {
-    let value = format!("{title} {class}").to_lowercase();
-    if entertainment
-        .split(',')
-        .filter(|s| !s.trim().is_empty())
-        .any(|s| value.contains(&s.trim().to_lowercase()))
-    {
-        Some(true)
-    } else if chat
-        .split(',')
-        .filter(|s| !s.trim().is_empty())
-        .any(|s| value.contains(&s.trim().to_lowercase()))
-    {
-        Some(false)
-    } else {
-        None
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn classification() {
-        assert_eq!(
-            classify("YouTube", "Brave", "discord", "youtube"),
-            Some(true)
-        );
-        assert_eq!(
-            classify("Chat", "Discord", "discord", "youtube"),
-            Some(false)
-        );
-        assert_eq!(classify("Editor", "Code", "discord", "youtube"), None);
-    }
-}

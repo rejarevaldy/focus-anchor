@@ -99,6 +99,7 @@ fn read_bb(path: &Path, time: u64) -> Option<Vec<Session>> {
     let observed = v["updatedAt"].as_u64().unwrap_or(0) / 1000;
     let stale = time.saturating_sub(observed) > 90;
     let mut found = HashMap::new();
+    let mut changed_at = HashMap::new();
     for (key, fallback) in [
         ("recentThreads", "idle"),
         ("recentFinished", "idle"),
@@ -123,6 +124,7 @@ fn read_bb(path: &Path, time: u64) -> Option<Vec<Session>> {
                         _ => "unknown",
                     }
                 };
+                changed_at.insert(id.to_owned(), entry["updatedAt"].as_u64().unwrap_or(0));
                 found.insert(
                     id.to_owned(),
                     Session {
@@ -138,7 +140,12 @@ fn read_bb(path: &Path, time: u64) -> Option<Vec<Session>> {
         }
     }
     let mut out: Vec<_> = found.into_values().collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.sort_by(|a, b| {
+        changed_at
+            .get(&b.id)
+            .cmp(&changed_at.get(&a.id))
+            .then(a.id.cmp(&b.id))
+    });
     Some(out)
 }
 #[derive(Default)]
@@ -182,7 +189,12 @@ impl Collector {
 }
 fn dirs(path: &Path) -> Vec<PathBuf> {
     let mut list = fs::read_dir(path)
-        .map(|v| v.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>())
+        .map(|v| {
+            v.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     list.sort();
     list.reverse();
@@ -282,7 +294,10 @@ pub fn claude_events(text: &str, time: u64) -> Vec<Session> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty() && id.len() < 200) else {
+        let Some(id) = v["session_id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() < 200)
+        else {
             continue;
         };
         let observed = v["ts"].as_u64().unwrap_or(0) / 1000;
@@ -323,6 +338,7 @@ pub fn claude_events(text: &str, time: u64) -> Vec<Session> {
             session.status = "unknown".into();
         }
     }
+    result.sort_by(|a, b| b.observed.cmp(&a.observed).then(a.id.cmp(&b.id)));
     result
 }
 fn collect(collector: &mut Collector) -> Vec<Session> {
@@ -351,20 +367,47 @@ fn collect(collector: &mut Collector) -> Vec<Session> {
             .into_iter()
             .filter(|s| !known.contains(&s.id)),
     );
-    all.sort_by(|a, b| {
-        (a.status != "running", a.status != "waiting", &a.source, &a.id).cmp(&(
-            b.status != "running",
-            b.status != "waiting",
-            &b.source,
-            &b.id,
-        ))
+    all.sort_by_key(|session| {
+        (
+            priority(&session.status),
+            match session.source.as_str() {
+                "BB" => 0,
+                "Codex" => 1,
+                "Claude" => 2,
+                _ => 3,
+            },
+        )
     });
     all
+}
+fn priority(status: &str) -> u8 {
+    match status {
+        "waiting" => 0,
+        "error" => 1,
+        "running" => 2,
+        "idle" => 3,
+        _ => 4,
+    }
+}
+pub fn animation_row(sessions: &[Session], manual_focus: bool) -> usize {
+    if sessions.iter().any(|s| s.status == "waiting") {
+        6
+    } else if sessions.iter().any(|s| s.status == "error") {
+        5
+    } else if manual_focus || sessions.iter().any(|s| s.status == "running") {
+        7
+    } else {
+        0
+    }
 }
 pub fn same_display(left: &[Session], right: &[Session]) -> bool {
     left.len() == right.len()
         && left.iter().zip(right).all(|(a, b)| {
-            a.id == b.id && a.source == b.source && a.title == b.title && a.status == b.status && a.action == b.action
+            a.id == b.id
+                && a.source == b.source
+                && a.title == b.title
+                && a.status == b.status
+                && a.action == b.action
         })
 }
 #[cfg(test)]
@@ -389,8 +432,14 @@ mod tests {
         .collect::<Vec<_>>()
         .join("\n");
         let state = claude_events(&events, 500);
-        assert_eq!(state.iter().find(|s| s.id == "claude:a").unwrap().status, "idle");
-        assert_eq!(state.iter().find(|s| s.id == "claude:b").unwrap().status, "unknown");
+        assert_eq!(
+            state.iter().find(|s| s.id == "claude:a").unwrap().status,
+            "idle"
+        );
+        assert_eq!(
+            state.iter().find(|s| s.id == "claude:b").unwrap().status,
+            "unknown"
+        );
     }
     #[test]
     fn incomplete_bridge_write_keeps_last_valid_snapshot() {
@@ -421,7 +470,10 @@ mod tests {
         };
         let mut two = one.clone();
         two.observed = 99;
-        assert!(same_display(std::slice::from_ref(&one), std::slice::from_ref(&two)));
+        assert!(same_display(
+            std::slice::from_ref(&one),
+            std::slice::from_ref(&two)
+        ));
         two.status = "idle".into();
         assert!(!same_display(&[one], &[two]));
     }

@@ -1,5 +1,8 @@
 // 24x24 stroke icons in the style of Lucide (ISC licence), shared with the Qt UI.
 export const ICONS: Record<string, string> = {
+ "calendar": '<rect x="3" y="5" width="18" height="16" rx="0"/><path d="M16 3v4M8 3v4M3 11h18"/>',
+ "arrow-left": '<path d="m12 19-7-7 7-7M5 12h14"/>',
+ "arrow-right": '<path d="M5 12h14m-7-7 7 7-7 7"/>',
   "bell": '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
   "chevron-up": '<path d="m6 15 6-6 6 6"/>',
   "play": "<polygon points=\"6 3 20 12 6 21 6 3\"/>",
@@ -31,7 +34,6 @@ export const ICONS: Record<string, string> = {
   "search": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>",
   "external": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
   "eye-off": "<path d=\"M10.73 5.08A10.74 10.74 0 0 1 21.94 12a10.75 10.75 0 0 1-1.44 2.49\"/><path d=\"M14.08 14.16a3 3 0 0 1-4.24-4.24\"/><path d=\"M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14\"/><path d=\"m2 2 20 20\"/>",
-  "arrow-right": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>",
   "square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
   "square-check": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"m9 12 2 2 4-4\"/>",
   "corner": "<path d=\"M4 4v7a4 4 0 0 0 4 4h12\"/><path d=\"m15 10 5 5-5 5\"/>",

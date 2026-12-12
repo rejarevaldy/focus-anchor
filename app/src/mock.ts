@@ -9,6 +9,8 @@ import type { HudView, Task, TaskCard } from "./api";
 const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
 const lang = (params.get("lang") ?? "en") as "en" | "id";
 const state = params.get("state") ?? "running";
+let companionMode="focus";
+let focusRunning=true;
 
 const now = new Date();
 const iso = (d: Date) => d.toISOString().slice(0, 19);
@@ -16,7 +18,7 @@ const ago = (min: number) => iso(new Date(now.getTime() - min * 60000));
 
 function task(id: number, title: string, extra: Partial<Task> = {}): Task {
   return {
-    id, title, description: "", kind: "support", next_step: "", bucket: "today", position: id * 10, due_time: "",
+    id, title, description: "", kind: "support", next_step: "", bucket: "today", position: id * 10, due_time: "", scheduled_date:iso(now).slice(0,10),
     last_work_window_id: 1, last_work_window_title: "", created_at: ago(600), completed_at: null,
     done_problem: "", done_solution: "", done_action: "", ...extra,
   };
@@ -66,7 +68,8 @@ function hud(): HudView {
     tone,
     progress: 0.29,
     banner: params.get("banner") ?? "",
-    focus_running: tone === "running",
+    companion_mode: companionMode,
+    focus_running: focusRunning && companionMode!=="tasks" && tone === "running",
     can_return: true,
     compact: params.get("compact") === "1",
     pet_visible: true,
@@ -110,10 +113,11 @@ export async function invoke(cmd: string, args: Record<string, unknown>): Promis
         { id: "thr_def456", title: "Payment plugin callback", status: "idle", updated_at: "" },
         { id: "thr_ghi789", title: "Server health dashboard", status: "error", updated_at: "" },
       ];
+    case "save_settings": { const values=args.values as Record<string,string>; if(values.companion_mode){companionMode=values.companion_mode;if(companionMode==="tasks")focusRunning=false;} return null; }
     case "settings_view":
       return {
         settings: {
-          timebox_minutes: "25", max_active_today: "3", guard_enabled: "1", chat_detour_seconds: "120",
+          companion_mode: companionMode, timebox_minutes: "25", max_active_today: "3", guard_enabled: "1", chat_detour_seconds: "120",
           entertainment_detour_seconds: "20", chat_keywords: "discord,whatsapp,web.whatsapp,telegram,slack",
           entertainment_keywords: "youtube,tiktok,instagram,twitter,x.com,reddit", pet_enabled: "1",
           bb_monitor_enabled: "1", pet_id: "blob", language: "auto", capture_hotkey: "Ctrl+Alt+T", autostart: "0",
@@ -123,6 +127,7 @@ export async function invoke(cmd: string, args: Record<string, unknown>): Promis
         version: "0.3.0",
         windows: true,
       };
+    case "calendar_view": return {date:args.date,counts:{[String(args.date)]:today.length},tasks:today};
     case "activity_sessions": return sessions;
     case "pet_init": return {pet:catalog.find(p=>p.id===selectedPet)??null,pets:catalog.map(p=>({...p,current:p.id===selectedPet})),size:72};
     case "pet_sheet": return fetch(args.id==="default"?defaultSheet:claudeSheet).then(response=>response.arrayBuffer());

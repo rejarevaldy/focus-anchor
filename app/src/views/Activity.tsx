@@ -16,14 +16,14 @@ export function ThreadRows(props:{sessions:Session[]}){
   </Dynamic>
  }</For></div>;
 }
-export default function Activity(){
- const [sessions,setSessions]=createSignal<Session[]>([]),[query,setQuery]=createSignal(""),[source,setSource]=createSignal("all");
+export default function Activity(props:{embedded?:boolean;params?:Record<string,string>}={}){
+ const [sessions,setSessions]=createSignal<Session[]>([]),[query,setQuery]=createSignal(""),[source,setSource]=createSignal("all"),[status,setStatus]=createSignal("all");
  let dispose:(()=>void)|undefined;let gone=false;onCleanup(()=>{gone=true;dispose?.();});
- onMount(async()=>{setSessions(await call<Session[]>("activity_sessions"));const stop=await on<Session[]>("fa://activity",setSessions);if(gone)stop();else dispose=stop;await win.show();});
- useEscape(()=>void win.close());
- const visible=()=>sessions().filter(s=>(source()==="all"||source()===s.source)&&`${s.title} ${s.action}`.toLowerCase().includes(query().toLowerCase()));
- return <div class="panel dialog activity-page"><div class="row" data-tauri-drag-region><h1 class="title grow" data-tauri-drag-region>Activity</h1><Btn icon="x" variant="icon" title="Close" onClick={()=>void win.close()}/></div>
-  <div class="row"><input class="input grow" type="search" aria-label="Search threads" placeholder="Search threads" value={query()} onInput={e=>setQuery(e.currentTarget.value)}/><select class="select activity-source" aria-label="Source" value={source()} onChange={e=>setSource(e.currentTarget.value)}><option value="all">All sources</option><option>BB</option><option>Codex</option><option>Claude</option></select></div>
+ onMount(async()=>{setSessions(await call<Session[]>("activity_sessions"));const stop=await on<Session[]>("fa://activity",setSessions);if(gone)stop();else dispose=stop;if(!props.embedded)await win.show();});
+ if(!props.embedded)useEscape(()=>void win.close());
+ const visible=()=>sessions().filter(s=>(source()==="all"||source()===s.source)&&(status()==="all"||status()===s.status)&&`${s.title} ${s.action}`.toLowerCase().includes(query().toLowerCase()));
+ return <div class={`panel dialog activity-page ${props.embedded?"embedded":""}`}><Show when={!props.embedded}><div class="row" data-tauri-drag-region><h1 class="title grow" data-tauri-drag-region>Activity</h1><Btn icon="x" variant="icon" title="Close" onClick={()=>void win.close()}/></div></Show>
+  <div class="row"><input class="input grow" type="search" aria-label="Search threads" placeholder="Search threads" value={query()} onInput={e=>setQuery(e.currentTarget.value)}/><select class="select activity-source" aria-label="Status" value={status()} onChange={e=>setStatus(e.currentTarget.value)}><option value="all">All statuses</option><option value="running">In progress</option><option value="waiting">Needs input</option><option value="idle">Done</option><option value="error">Failed</option></select><select class="select activity-source" aria-label="Source" value={source()} onChange={e=>setSource(e.currentTarget.value)}><option value="all">All sources</option><option>BB</option><option>Codex</option><option>Claude</option></select></div>
   <div class="scroll grow"><Show when={visible().length} fallback={<p class="faint">{sessions().length?"No matching threads":"No recent activity"}</p>}><ThreadRows sessions={visible()}/></Show></div>
  </div>;
 }

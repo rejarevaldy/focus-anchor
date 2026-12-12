@@ -17,6 +17,7 @@ pub struct Task {
     pub bucket: String,
     pub position: i64,
     pub due_time: String,
+    pub scheduled_date: String,
     pub description: String,
     pub completed_at: Option<String>,
     pub done_problem: String,
@@ -64,6 +65,7 @@ fn task(row: &Row<'_>) -> rusqlite::Result<Task> {
         bucket: row.get("bucket")?,
         position: row.get("position")?,
         due_time: row.get("due_time")?,
+        scheduled_date: row.get("scheduled_date")?,
         description: row.get("description")?,
         completed_at: row.get("completed_at")?,
         done_problem: row.get("done_problem")?,
@@ -112,6 +114,7 @@ impl Store {
             "done_problem",
             "done_solution",
             "done_action",
+            "scheduled_date",
         ]
         .into_iter()
         .filter(|c| exists && !columns.iter().any(|x| x == c))
@@ -156,6 +159,24 @@ impl Store {
         }
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         Ok(Self { conn })
+    }
+    pub fn schedule_task(&self, id: i64, date: &str) -> Result<()> {
+        focus_anchor_core::calendar::set_date(&self.conn, id, date)?;
+        Ok(())
+    }
+    pub fn calendar_tasks(&self, date: &str) -> Result<Vec<Task>> {
+        let mut tasks = vec![];
+        for id in focus_anchor_core::calendar::task_ids(&self.conn, date)? {
+            if let Some(task) = self.get(id)? {
+                tasks.push(task);
+            }
+        }
+        Ok(tasks)
+    }
+    pub fn calendar_counts(&self, month: &str) -> Result<std::collections::BTreeMap<String, u32>> {
+        Ok(focus_anchor_core::calendar::month_counts(
+            &self.conn, month,
+        )?)
     }
     pub fn setting(&self, key: &str) -> String {
         self.conn
@@ -214,11 +235,31 @@ impl Store {
         due: &str,
         interrupt: bool,
     ) -> Result<i64> {
+        self.add_on(title, kind, bucket, step, description, due, interrupt, "")
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_on(
+        &mut self,
+        title: &str,
+        kind: &str,
+        bucket: &str,
+        step: &str,
+        description: &str,
+        due: &str,
+        interrupt: bool,
+        date: &str,
+    ) -> Result<i64> {
+        focus_anchor_core::calendar::validate_date(date)?;
         if title.trim().is_empty() {
             return Err("Enter a task title".into());
         }
         let previous = self.active()?;
-        let bucket = if interrupt || bucket != "inbox" {
+        let bucket = if !interrupt
+            && !date.is_empty()
+            && date > focus_anchor_core::calendar::today().as_str()
+        {
+            "inbox"
+        } else if interrupt || bucket != "inbox" {
             "today"
         } else {
             "inbox"
@@ -240,7 +281,7 @@ impl Store {
             [bucket],
             |r| r.get(0),
         )?;
-        tx.execute("INSERT INTO tasks(title,kind,bucket,position,next_step,description,due_time,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![title.trim(),kind,bucket,position,step.trim(),description.trim(),due.trim(),now()])?;
+        tx.execute("INSERT INTO tasks(title,kind,bucket,position,next_step,description,due_time,created_at,scheduled_date) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![title.trim(),kind,bucket,position,step.trim(),description.trim(),due.trim(),now(),date])?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
         Ok(id)
@@ -586,7 +627,8 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let path = root.join("data.db");
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'support',next_step TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL DEFAULT 'today',position INTEGER NOT NULL DEFAULT 0,due_time TEXT NOT NULL DEFAULT '',last_work_window_id INTEGER,last_work_window_title TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,completed_at TEXT); INSERT INTO tasks(id,title,created_at) VALUES(42,'Existing task','2026-01-01T00:00:00');").unwrap();
+        conn.execute_batch("CREATE TABLE tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'support',next_step TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL DEFAULT 'today',position INTEGER NOT NULL DEFAULT 0,due_time TEXT NOT NULL DEFAULT '',
+                scheduled_date TEXT NOT NULL DEFAULT '',last_work_window_id INTEGER,last_work_window_title TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,completed_at TEXT); INSERT INTO tasks(id,title,created_at) VALUES(42,'Existing task','2026-01-01T00:00:00');").unwrap();
         drop(conn);
         let store = Store::open(&path).unwrap();
         let task = store.get(42).unwrap().unwrap();

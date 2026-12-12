@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use focus_anchor_core::bb::BBThread;
 use focus_anchor_core::i18n::{all_strings, current_language, tr};
 use focus_anchor_core::pets::discover_pets;
-use focus_anchor_core::store::{extract_thread_id, iso_week_label, local_now, start_of_today, start_of_week};
+use focus_anchor_core::store::{
+    extract_thread_id, iso_week_label, local_now, start_of_today, start_of_week,
+};
 use focus_anchor_core::{Subtask, Task, TaskThreadLink};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -106,7 +108,9 @@ pub async fn return_to_work(app: AppHandle, ctl: State<'_, Controller>) -> Res<(
 pub async fn toggle_compact(app: AppHandle, ctl: State<'_, Controller>) -> Res<()> {
     ctl.act(&app, |i, _| {
         i.compact = !i.compact;
-        let _ = i.store.set_setting("hud_compact", if i.compact { "1" } else { "0" });
+        let _ = i
+            .store
+            .set_setting("hud_compact", if i.compact { "1" } else { "0" });
     });
     Ok(())
 }
@@ -119,7 +123,14 @@ pub async fn toggle_pet(app: AppHandle, ctl: State<'_, Controller>) -> Res<()> {
 
 /// Open a window: capture (sela), queue (tab), step, notes/edit/subtasks/threads (task_id).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn open_window(app: AppHandle, kind: String, params: HashMap<String, String>) -> Res<()> {
+pub async fn open_window(
+    app: AppHandle,
+    kind: String,
+    mut params: HashMap<String, String>,
+) -> Res<()> {
+    if kind == "calendar" || kind == "activity" {
+        params.insert("tab".into(), kind.clone());
+    }
     let kind: &'static str = match kind.as_str() {
         "capture" => "capture",
         "queue" => "queue",
@@ -129,7 +140,8 @@ pub async fn open_window(app: AppHandle, kind: String, params: HashMap<String, S
         "subtasks" => "subtasks",
         "threads" => "threads",
         "pets" => "pets",
-        "activity" => "activity",
+        "activity" => "queue",
+        "calendar" => "queue",
         other => return Err(format!("unknown window {other}")),
     };
     let params: Vec<(&'static str, String)> = params
@@ -139,6 +151,7 @@ pub async fn open_window(app: AppHandle, kind: String, params: HashMap<String, S
                 "sela" => "sela",
                 "tab" => "tab",
                 "task_id" => "task_id",
+                "date" => "date",
                 "just" => "just",
                 _ => return None,
             };
@@ -163,16 +176,30 @@ pub async fn capture_task(
     description: String,
     as_sela: bool,
     to_inbox: bool,
+    scheduled_date: Option<String>,
 ) -> Res<()> {
     ctl.act(&app, |i, _| {
-        i.capture_task(&title, &kind, &next_step, &due_time, &description, as_sela, to_inbox)
+        i.capture_task(
+            &title,
+            &kind,
+            &next_step,
+            &due_time,
+            &description,
+            as_sela,
+            to_inbox,
+            scheduled_date.as_deref().unwrap_or(""),
+        )
     })
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_task(ctl: State<'_, Controller>, id: i64) -> Res<Option<TaskCard>> {
     let inner = ctl.lock();
-    Ok(inner.store.get_task(id).map_err(err)?.map(|t| card(&inner.store, t)))
+    Ok(inner
+        .store
+        .get_task(id)
+        .map_err(err)?
+        .map(|t| card(&inner.store, t)))
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -191,7 +218,11 @@ pub async fn update_task(
     next_step: Option<String>,
     due_time: Option<String>,
     description: Option<String>,
+    scheduled_date: Option<String>,
 ) -> Res<()> {
+    if let Some(date) = &scheduled_date {
+        focus_anchor_core::calendar::validate_date(date).map_err(err)?;
+    }
     ctl.act(&app, |i, _| {
         i.store
             .update_task(
@@ -202,8 +233,11 @@ pub async fn update_task(
                 due_time.as_deref(),
                 description.as_deref(),
             )
-            .map(|_| ())
-            .map_err(err)
+            .map_err(err)?;
+        if let Some(date) = &scheduled_date {
+            i.store.schedule_task(id, date).map_err(err)?;
+        }
+        Ok(())
     })
 }
 
@@ -226,15 +260,25 @@ pub async fn save_done_notes(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn add_subtask(app: AppHandle, ctl: State<'_, Controller>, task_id: i64, title: String) -> Res<()> {
+pub async fn add_subtask(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    task_id: i64,
+    title: String,
+) -> Res<()> {
     ctl.act(&app, |i, _| {
-        i.store.add_subtask(task_id, &title).map(|_| ()).map_err(err)
+        i.store
+            .add_subtask(task_id, &title)
+            .map(|_| ())
+            .map_err(err)
     })
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn toggle_subtask(app: AppHandle, ctl: State<'_, Controller>, id: i64) -> Res<()> {
-    ctl.act(&app, |i, _| i.store.toggle_subtask(id).map(|_| ()).map_err(err))
+    ctl.act(&app, |i, _| {
+        i.store.toggle_subtask(id).map(|_| ()).map_err(err)
+    })
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -295,8 +339,15 @@ pub async fn link_thread(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn unlink_thread(app: AppHandle, ctl: State<'_, Controller>, task_id: i64, thread_id: String) -> Res<()> {
-    ctl.act(&app, |i, _| i.store.unlink_thread(task_id, &thread_id).map_err(err))
+pub async fn unlink_thread(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    task_id: i64,
+    thread_id: String,
+) -> Res<()> {
+    ctl.act(&app, |i, _| {
+        i.store.unlink_thread(task_id, &thread_id).map_err(err)
+    })
 }
 
 /// Running + recent BB threads (deduplicated), for the link picker.
@@ -316,7 +367,11 @@ pub async fn bb_threads(ctl: State<'_, Controller>) -> Res<Vec<BBThread>> {
 
 /// Bring the BB window forward, optionally asking the plugin to open a thread first.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn open_bb(app: AppHandle, ctl: State<'_, Controller>, thread_id: Option<String>) -> Res<()> {
+pub async fn open_bb(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    thread_id: Option<String>,
+) -> Res<()> {
     if let Some(tid) = thread_id.as_deref() {
         bb_io::open_bb_thread(tid);
     }
@@ -414,8 +469,18 @@ pub async fn done_view(ctl: State<'_, Controller>, scope: String) -> Res<DoneVie
     let count = tasks.len();
     let mut groups: Vec<DayGroup> = Vec::new();
     for t in tasks {
-        let day: String = t.completed_at.as_deref().unwrap_or("").chars().take(10).collect();
-        let day = if day.is_empty() { "—".to_string() } else { day };
+        let day: String = t
+            .completed_at
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(10)
+            .collect();
+        let day = if day.is_empty() {
+            "—".to_string()
+        } else {
+            day
+        };
         match groups.last_mut() {
             Some(g) if g.day == day => g.tasks.push(card(s, t)),
             _ => groups.push(DayGroup {
@@ -428,13 +493,19 @@ pub async fn done_view(ctl: State<'_, Controller>, scope: String) -> Res<DoneVie
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn queue_op(app: AppHandle, ctl: State<'_, Controller>, op: String, id: i64, arg: Option<String>) -> Res<()> {
+pub async fn queue_op(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    op: String,
+    id: i64,
+    arg: Option<String>,
+) -> Res<()> {
     ctl.act(&app, |i, _| {
         let s = &i.store;
         match op.as_str() {
             "up" => s.move_position(id, -1),
             "down" => s.move_position(id, 1),
-            "top" => s.bring_to_top(id),
+            "top" => return i.focus_task(id),
             "bucket" => s.move_bucket(id, arg.as_deref().unwrap_or("today"), false),
             "delete" => s.delete_task(id),
             "sort" => s.sort_quick_wins_first(),
@@ -445,7 +516,12 @@ pub async fn queue_op(app: AppHandle, ctl: State<'_, Controller>, op: String, id
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn quick_add(app: AppHandle, ctl: State<'_, Controller>, title: String, kind: String) -> Res<()> {
+pub async fn quick_add(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    title: String,
+    kind: String,
+) -> Res<()> {
     ctl.act(&app, |i, _| {
         i.store
             .add_task(&title, &kind, "", "today", "", false, "")
@@ -462,7 +538,11 @@ fn markdown(ctl: &Controller, scope: &str) -> Res<String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn copy_markdown(app: AppHandle, ctl: State<'_, Controller>, scope: String) -> Res<String> {
+pub async fn copy_markdown(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    scope: String,
+) -> Res<String> {
     let md = markdown(&ctl, &scope)?;
     app.clipboard().write_text(md).map_err(err)?;
     Ok(tr("queue.copied", &[]))
@@ -488,7 +568,10 @@ pub async fn export_markdown(ctl: State<'_, Controller>, scope: String) -> Res<S
     };
     let out = dir.join(name);
     std::fs::write(&out, md).map_err(err)?;
-    Ok(tr("queue.exported", &[("path", &out.display().to_string())]))
+    Ok(tr(
+        "queue.exported",
+        &[("path", &out.display().to_string())],
+    ))
 }
 
 // ---------------------------------------------------------------------------- settings
@@ -510,7 +593,11 @@ pub async fn settings_view(ctl: State<'_, Controller>) -> Res<Value> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn save_settings(app: AppHandle, ctl: State<'_, Controller>, values: HashMap<String, String>) -> Res<()> {
+pub async fn save_settings(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    values: HashMap<String, String>,
+) -> Res<()> {
     ctl.act(&app, |i, fx| i.save_settings(&values, fx));
     Ok(())
 }
@@ -522,7 +609,13 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
     let inner = ctl.lock();
     let wanted = inner.store.get_setting("pet_id");
     let pets = discover_pets(None);
-    let chosen = if wanted=="none" {None}else{pets.iter().find(|p|p.id==wanted||p.id.ends_with(&format!(":{wanted}"))).or_else(||pets.iter().find(|p|p.id=="default"))};
+    let chosen = if wanted == "none" {
+        None
+    } else {
+        pets.iter()
+            .find(|p| p.id == wanted || p.id.ends_with(&format!(":{wanted}")))
+            .or_else(|| pets.iter().find(|p| p.id == "default"))
+    };
     let list: Vec<Value> = pets
         .iter()
         .map(|p| json!({ "id": p.id, "name": p.display_name, "source":p.source, "version":p.sprite_version, "columns":p.columns, "rows":p.rows, "claude_layout":p.claude_layout, "current": Some(&p.id) == chosen.map(|c| &c.id) }))
@@ -535,13 +628,23 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
         None => Value::Null,
     };
     out["pets"] = json!(list);
-    out["size"] = json!(inner.store.get_setting("pet_size").parse::<u32>().unwrap_or(72));
+    out["size"] = json!(inner
+        .store
+        .get_setting("pet_size")
+        .parse::<u32>()
+        .unwrap_or(72));
     Ok(out)
 }
 
 #[tauri::command]
-pub async fn activity_sessions(ctl: State<'_, Controller>) -> Res<Vec<focus_anchor_core::activity::Session>> {
-    Ok(ctl.activity.lock().unwrap_or_else(|e| e.into_inner()).clone())
+pub async fn activity_sessions(
+    ctl: State<'_, Controller>,
+) -> Res<Vec<focus_anchor_core::activity::Session>> {
+    Ok(ctl
+        .activity
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone())
 }
 
 #[tauri::command]
@@ -556,8 +659,11 @@ pub async fn import_pet(app: AppHandle) -> Res<Option<String>> {
             return Ok(None);
         };
         let path = file.into_path().map_err(err)?;
-        let pet = focus_anchor_core::petpacks::import(&path, &focus_anchor_core::paths::data_dir().join("pets"))
-            .map_err(err)?;
+        let pet = focus_anchor_core::petpacks::import(
+            &path,
+            &focus_anchor_core::paths::data_dir().join("pets"),
+        )
+        .map_err(err)?;
         Ok(Some(pet.id))
     })
     .await
@@ -624,7 +730,10 @@ pub async fn pet_reset_position(app: AppHandle) -> Res<()> {
         let p = mon.position().to_logical::<f64>(s);
         let z = mon.size().to_logical::<f64>(s);
         let size = win.outer_size().map_err(err)?.to_logical::<f64>(s);
-        let pos = tauri::LogicalPosition::new(p.x + z.width - size.width - 20.0, p.y + z.height - size.height - 140.0);
+        let pos = tauri::LogicalPosition::new(
+            p.x + z.width - size.width - 20.0,
+            p.y + z.height - size.height - 140.0,
+        );
         win.set_position(pos).map_err(err)?;
     }
     Ok(())
@@ -643,8 +752,26 @@ pub async fn check_update(app: AppHandle) -> Res<Option<String>> {
 pub async fn install_update(app: AppHandle) -> Res<()> {
     let updater = app.updater().map_err(err)?;
     if let Some(update) = updater.check().await.map_err(err)? {
-        update.download_and_install(|_, _| {}, || {}).await.map_err(err)?;
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(err)?;
         app.restart();
     }
     Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn calendar_view(ctl: State<'_, Controller>, date: String, month: String) -> Res<Value> {
+    let inner = ctl.lock();
+    let tasks = inner
+        .store
+        .calendar_tasks(&date)
+        .map_err(err)?
+        .into_iter()
+        .map(|task| card(&inner.store, task))
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"date":date,"tasks":tasks,"counts":inner.store.calendar_counts(&month).map_err(err)?}),
+    )
 }

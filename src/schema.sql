@@ -8,6 +8,7 @@
                 bucket TEXT NOT NULL DEFAULT 'today',
                 position INTEGER NOT NULL DEFAULT 0,
                 due_time TEXT NOT NULL DEFAULT '',
+                scheduled_date TEXT NOT NULL DEFAULT '',
                 last_work_window_id INTEGER,
                 last_work_window_title TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,

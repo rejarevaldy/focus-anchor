@@ -34,9 +34,36 @@ fn label(text: &str, style: &str) -> gtk::Label {
     class(&widget, style);
     widget
 }
+fn form_field(title: &str, widget: &impl IsA<gtk::Widget>, hint: Option<&str>) -> gtk::Box {
+    let field = gtk::Box::new(Vertical, 5);
+    let caption = label(title, "field-label");
+    caption.set_mnemonic_widget(Some(widget));
+    field.pack_start(&caption, false, false, 0);
+    field.pack_start(widget, false, false, 0);
+    if let Some(hint) = hint {
+        let hint = label(hint, "field-hint");
+        hint.set_line_wrap(true);
+        hint.set_ellipsize(pango::EllipsizeMode::None);
+        field.pack_start(&hint, false, false, 0);
+    }
+    field
+}
 fn button(text: &str, style: &str) -> gtk::Button {
     let widget = gtk::Button::with_label(text);
     class(&widget, style);
+    widget
+}
+fn icon_button(icon: &str, title: &str, style: &str) -> gtk::Button {
+    let widget = button("", style);
+    widget.set_image(Some(&gtk::Image::from_icon_name(
+        Some(icon),
+        gtk::IconSize::Menu,
+    )));
+    widget.set_always_show_image(true);
+    widget.set_tooltip_text(Some(title));
+    if let Some(accessible) = widget.accessible() {
+        gtk::atk::prelude::AtkObjectExt::set_name(&accessible, title);
+    }
     widget
 }
 fn dispose(widget: impl IsA<gtk::Widget>) {
@@ -95,9 +122,16 @@ pub struct View {
     toggle: gtk::Button,
     done: gtk::Button,
     notebook: gtk::Notebook,
+    calendar: gtk::Calendar,
+    calendar_list: gtk::Box,
+    ongoing: gtk::Label,
+    mode: gtk::ComboBoxText,
+    date_label: gtk::Label,
+    task_preview: gtk::Box,
     task_lists: Vec<gtk::Box>,
     agents_box: gtk::Box,
     filter: gtk::ComboBoxText,
+    status_filter: gtk::ComboBoxText,
     search: gtk::SearchEntry,
     image: gtk::Image,
     import: gtk::Button,
@@ -108,11 +142,14 @@ pub struct View {
     receiver: RefCell<mpsc::Receiver<Vec<Session>>>,
     stop: Arc<AtomicBool>,
     timer: RefCell<Timer>,
-    drag: Cell<Option<(f64, f64, u32)>>,
+    drag: Cell<Option<(f64, f64, i32, i32)>>,
     dragging: Cell<bool>,
     expanded: Cell<bool>,
-    detour: RefCell<Option<(u32, Instant)>>,
-    snooze: Cell<Option<Instant>>,
+    detour_guard: RefCell<focus_anchor_core::DetourGuard>,
+    started: Instant,
+    overlay: gtk::ApplicationWindow,
+    overlay_message: gtk::Label,
+    snooze_button: gtk::Button,
     ticks: Cell<u64>,
     no_pet: bool,
 }
@@ -123,11 +160,12 @@ impl View {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({"size":72,"animate":true}));
-        if prefs["petMode"] != "none" && prefs["petManifest"].as_str().is_none() {
-            if let Ok(default) = pets::default_pet() {
-                prefs["petManifest"] = json!(default.manifest);
-                prefs["petMode"] = json!("default");
-            }
+        if prefs["petMode"] != "none"
+            && prefs["petManifest"].as_str().is_none()
+            && let Ok(default) = pets::default_pet()
+        {
+            prefs["petManifest"] = json!(default.manifest);
+            prefs["petMode"] = json!("default");
         }
         let provider = gtk::CssProvider::new();
         if let Err(e) = provider.load_from_data(include_bytes!("style.css")) {
@@ -142,14 +180,44 @@ impl View {
         }
         let shell = gtk::Box::new(Vertical, 8);
         class(&shell, "hud-shell");
+        let mode_bar = gtk::Box::new(Horizontal, 8);
+        let grip = label("⠿", "drag-grip");
+        grip.set_tooltip_text(Some("Drag the pet or this header to move Anchor"));
+        let drag_grip = gtk::EventBox::new();
+        drag_grip.set_visible_window(false);
+        drag_grip.set_above_child(true);
+        drag_grip.add(&grip);
+        drag_grip.add_events(
+            gdk::EventMask::BUTTON_PRESS_MASK
+                | gdk::EventMask::BUTTON_RELEASE_MASK
+                | gdk::EventMask::POINTER_MOTION_MASK,
+        );
+        mode_bar.pack_start(&drag_grip, false, false, 0);
+        let mode = gtk::ComboBoxText::new();
+        mode.append(Some("focus"), "Focus timer");
+        mode.append(Some("tasks"), "Task list");
+        mode.set_active_id(Some(if store.setting("companion_mode") == "tasks" {
+            "tasks"
+        } else {
+            "focus"
+        }));
+        class(&mode, "mode-picker");
+        mode_bar.pack_start(&mode, false, false, 0);
+        let date_label = label(
+            &chrono::Local::now().format("%a, %d %b").to_string(),
+            "hud-step",
+        );
+        date_label.set_halign(gtk::Align::End);
+        mode_bar.pack_end(&date_label, true, true, 0);
+        shell.pack_start(&mode_bar, false, false, 0);
         let top = gtk::Box::new(Horizontal, 10);
         let title = label("No task selected", "hud-title");
-        title.set_max_width_chars(21);
+        title.set_max_width_chars(28);
         title.set_hexpand(true);
         let time = label("25:00", "hud-timer");
         time.set_no_show_all(true);
         top.pack_start(&title, true, true, 0);
-        top.pack_end(&time, false, false, 0);
+
         shell.pack_start(&top, false, false, 0);
         let step = label("Add a task to begin", "hud-step");
         step.set_max_width_chars(30);
@@ -157,16 +225,30 @@ impl View {
         let banner = label("", "hud-status-banner");
         banner.set_no_show_all(true);
         shell.pack_start(&banner, false, false, 0);
-        let actions = gtk::Box::new(Horizontal, 5);
+        let actions = gtk::Box::new(Horizontal, 3);
         shell.pack_start(&actions, false, false, 0);
-        let toggle = button("Start", "fa-btn-primary");
-        let done = button("Done", "fa-btn-ghost");
+        let task_preview = gtk::Box::new(Vertical, 0);
+        task_preview.set_no_show_all(true);
+        shell.pack_start(&task_preview, false, false, 0);
+        let timer_controls = gtk::Box::new(Horizontal, 6);
+        timer_controls.set_no_show_all(true);
+        shell.pack_start(&timer_controls, false, false, 0);
+        shell.reorder_child(&timer_controls, 2);
+        let toggle = icon_button(
+            "media-playback-start-symbolic",
+            "Start task",
+            "fa-btn-primary",
+        );
+        let done = icon_button("object-select-symbolic", "Mark done", "fa-btn-ghost");
         toggle.set_no_show_all(true);
         done.set_no_show_all(true);
-        actions.pack_start(&toggle, false, false, 0);
-        actions.pack_start(&done, false, false, 0);
+        toggle.set_label("Start");
+        done.set_label("Done");
+        timer_controls.pack_start(&toggle, false, false, 0);
+        timer_controls.pack_start(&done, false, false, 0);
+        timer_controls.pack_end(&time, false, false, 0);
         let queue = gtk::ApplicationWindow::new(app);
-        queue.set_title("achor · Task");
+        queue.set_title("Anchor · Tasks");
         queue.set_default_size(560, 540);
         let queue_shell = gtk::Box::new(Vertical, 8);
         queue.add(&queue_shell);
@@ -175,11 +257,22 @@ impl View {
         queue_shell.pack_start(&tools, false, false, 0);
         let notebook = gtk::Notebook::new();
         queue_shell.pack_start(&notebook, true, true, 0);
+        let ongoing = label("", "hud-step");
+        ongoing.set_no_show_all(true);
         let mut task_lists = vec![];
         for name in ["Today", "Inbox", "Done"] {
             let list = gtk::Box::new(Vertical, 6);
             list.set_border_width(12);
-            notebook.append_page(&scroll(&list), Some(&gtk::Label::new(Some(name))));
+            if name == "Today" {
+                let page = gtk::Box::new(Vertical, 4);
+                ongoing.set_margin_start(14);
+                ongoing.set_margin_top(10);
+                page.pack_start(&ongoing, false, false, 0);
+                page.pack_start(&scroll(&list), true, true, 0);
+                notebook.append_page(&page, Some(&gtk::Label::new(Some(name))));
+            } else {
+                notebook.append_page(&scroll(&list), Some(&gtk::Label::new(Some(name))));
+            }
             task_lists.push(list);
         }
         let agents_page = gtk::Box::new(Vertical, 8);
@@ -187,7 +280,6 @@ impl View {
         let filter = gtk::ComboBoxText::new();
         for (id, name) in [
             ("all", "All sources"),
-            ("running", "Running"),
             ("BB", "BB"),
             ("Codex", "Codex"),
             ("Claude", "Claude"),
@@ -195,16 +287,35 @@ impl View {
             filter.append(Some(id), name);
         }
         filter.set_active_id(Some("all"));
+        let status_filter = gtk::ComboBoxText::new();
+        for (id, label) in [
+            ("all", "All statuses"),
+            ("running", "In progress"),
+            ("waiting", "Needs input"),
+            ("idle", "Done"),
+            ("error", "Failed"),
+        ] {
+            status_filter.append(Some(id), label);
+        }
+        status_filter.set_active_id(Some("all"));
         let search = gtk::SearchEntry::new();
         search.set_placeholder_text(Some("Search threads"));
         search.set_hexpand(true);
         let activity_tools = gtk::Box::new(Horizontal, 8);
         activity_tools.pack_start(&search, true, true, 0);
         activity_tools.pack_end(&filter, false, false, 0);
+        activity_tools.pack_end(&status_filter, false, false, 0);
         agents_page.pack_start(&activity_tools, false, false, 0);
         let agents_box = gtk::Box::new(Vertical, 0);
         agents_page.pack_start(&scroll(&agents_box), true, true, 0);
         notebook.append_page(&agents_page, Some(&gtk::Label::new(Some("Activity"))));
+        let calendar = gtk::Calendar::new();
+        let calendar_list = gtk::Box::new(Vertical, 6);
+        let calendar_page = gtk::Box::new(Vertical, 8);
+        calendar_page.set_border_width(12);
+        calendar_page.pack_start(&calendar, false, false, 0);
+        calendar_page.pack_start(&scroll(&calendar_list), true, true, 0);
+        notebook.append_page(&calendar_page, Some(&gtk::Label::new(Some("Calendar"))));
         let pet = gtk::ApplicationWindow::new(app);
         pet.set_title("achor");
         let hud = pet.clone();
@@ -213,7 +324,8 @@ impl View {
         pet.set_skip_taskbar_hint(true);
         pet.set_skip_pager_hint(true);
         pet.set_type_hint(gdk::WindowTypeHint::Utility);
-        pet.set_accept_focus(false);
+        pet.set_accept_focus(true);
+        pet.set_focus_on_map(false);
         pet.set_resizable(false);
         pet.stick();
         class(&pet, "pet-transparent");
@@ -227,6 +339,14 @@ impl View {
         pet.add(&root);
         let event = gtk::EventBox::new();
         event.set_visible_window(false);
+        event.set_tooltip_text(Some(
+            "Drag the pet or header to move · click for quick actions",
+        ));
+        event.connect_realize(|event| {
+            if let Some(window) = event.window() {
+                window.set_cursor(gdk::Cursor::from_name(&window.display(), "grab").as_ref());
+            }
+        });
         event.add_events(
             gdk::EventMask::BUTTON_PRESS_MASK
                 | gdk::EventMask::BUTTON_RELEASE_MASK
@@ -234,14 +354,13 @@ impl View {
         );
         let image = gtk::Image::new();
         image.set_halign(gtk::Align::End);
-        let handle = gtk::Box::new(Vertical, 4);
-        handle.pack_start(&image, false, false, 0);
-        handle.pack_start(&shell, false, false, 0);
-        event.add(&handle);
+        event.add(&image);
+        event.set_halign(gtk::Align::End);
         root.pack_start(&event, false, false, 0);
+        root.pack_start(&shell, false, false, 0);
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
-        actions.pack_end(&import, false, false, 0);
+        // Pet selection lives in More; keep the navigation to three primary actions.
         let activity = button("", "fa-btn-ghost");
         activity.set_image(Some(&gtk::Image::from_icon_name(
             Some("preferences-system-notifications-symbolic"),
@@ -273,6 +392,33 @@ impl View {
                 }
             });
         }
+        let overlay = gtk::ApplicationWindow::new(app);
+        overlay.set_title("Return to focus");
+        overlay.set_decorated(false);
+        overlay.set_keep_above(true);
+        overlay.set_skip_taskbar_hint(true);
+        overlay.set_transient_for(Some(&pet));
+        overlay.set_default_size(420, 170);
+        let overlay_box = gtk::Box::new(Vertical, 14);
+        overlay_box.set_border_width(20);
+        class(&overlay_box, "focus-overlay");
+        overlay.add(&overlay_box);
+        overlay_box.pack_start(
+            &label("Back to your task", "panel-heading"),
+            false,
+            false,
+            0,
+        );
+        let overlay_message = label("", "hud-step");
+        overlay_message.set_line_wrap(true);
+        overlay_message.set_max_width_chars(48);
+        overlay_box.pack_start(&overlay_message, true, true, 0);
+        let overlay_actions = gtk::Box::new(Horizontal, 8);
+        let back = button("Back to work", "fa-btn-primary");
+        let snooze_button = button("Snooze 2 min", "fa-btn-ghost");
+        overlay_actions.pack_start(&back, false, false, 0);
+        overlay_actions.pack_start(&snooze_button, false, false, 0);
+        overlay_box.pack_end(&overlay_actions, false, false, 0);
         let minutes = store.number("timebox_minutes", 25);
         let view = Rc::new(Self {
             app: app.clone(),
@@ -289,9 +435,16 @@ impl View {
             toggle,
             done,
             notebook,
+            calendar,
+            calendar_list,
+            ongoing,
+            mode: mode.clone(),
+            date_label,
+            task_preview,
             task_lists,
             agents_box,
             filter,
+            status_filter,
             search,
             image,
             import,
@@ -310,10 +463,27 @@ impl View {
             drag: Cell::new(None),
             dragging: Cell::new(false),
             expanded: Cell::new(false),
-            detour: RefCell::new(None),
-            snooze: Cell::new(None),
+            detour_guard: RefCell::new(focus_anchor_core::DetourGuard::default()),
+            started: Instant::now(),
+            overlay,
+            overlay_message,
+            snooze_button,
             ticks: Cell::new(0),
             no_pet,
+        });
+        let weak = Rc::downgrade(&view);
+        mode.connect_changed(move |mode| {
+            if let Some(v) = weak.upgrade() {
+                let selected = mode.active_id().unwrap_or_else(|| "focus".into());
+                if selected == "tasks" {
+                    v.timer.borrow_mut().running = false;
+                    v.overlay.hide();
+                }
+                if let Err(error) = v.store.borrow().set("companion_mode", &selected) {
+                    v.fail(error);
+                }
+                v.refresh();
+            }
         });
         macro_rules! action {
             ($text:expr,$tip:expr,$method:ident) => {{
@@ -328,12 +498,24 @@ impl View {
                 b
             }};
         }
-        actions.pack_end(
-            &action!("Tasks", "Open task manager", show_queue),
-            false,
-            false,
-            0,
-        );
+        let add_task = icon_button("list-add-symbolic", "Add task", "fa-btn");
+        add_task.set_label("Add task");
+        let weak = Rc::downgrade(&view);
+        add_task.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.capture();
+            }
+        });
+        actions.pack_start(&add_task, false, false, 0);
+        let tasks = icon_button("view-list-symbolic", "Open your task list", "fa-btn");
+        tasks.set_label("Tasks");
+        let weak = Rc::downgrade(&view);
+        tasks.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_queue();
+            }
+        });
+        actions.pack_start(&tasks, false, false, 0);
         let more = gtk::MenuButton::new();
         more.set_label("⋯");
         class(&more, "fa-btn-ghost");
@@ -347,6 +529,7 @@ impl View {
             ("Add task", 5),
             ("Choose or import pet", 6),
             ("Activity", 7),
+            ("Calendar", 8),
         ] {
             let item = gtk::MenuItem::with_label(text);
             let weak = Rc::downgrade(&view);
@@ -360,6 +543,7 @@ impl View {
                         4 => v.active_links(),
                         5 => v.capture(),
                         6 => v.choose_pet(),
+                        8 => v.show_calendar(),
                         _ => {
                             v.show_queue();
                             v.notebook.set_current_page(Some(3));
@@ -371,10 +555,16 @@ impl View {
         }
         menu.show_all();
         more.set_popup(Some(&menu));
-        actions.pack_end(&more, false, false, 0);
+        mode_bar.pack_end(&more, false, false, 0);
         let heading = label("Tasks", "panel-heading");
         tools.pack_start(&heading, true, true, 0);
-        tools.pack_end(&action!("+ Task", "Add task", capture), false, false, 0);
+        let add = action!("Add task", "Add task", capture);
+        add.set_image(Some(&gtk::Image::from_icon_name(
+            Some("list-add-symbolic"),
+            gtk::IconSize::Menu,
+        )));
+        add.set_always_show_image(true);
+        tools.pack_end(&add, false, false, 0);
         let queue_more = gtk::MenuButton::new();
         queue_more.set_label("⋯");
         class(&queue_more, "fa-btn-ghost");
@@ -403,7 +593,7 @@ impl View {
             if let Some(v) = weak.upgrade() {
                 let id = v.timer.borrow().active;
                 if let Some(id) = id {
-                    v.change(|s| s.complete(id));
+                    v.complete_task(id);
                 }
             }
         });
@@ -421,6 +611,12 @@ impl View {
         });
         let weak = Rc::downgrade(&view);
         view.search.connect_search_changed(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.refresh_agents();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.status_filter.connect_changed(move |_| {
             if let Some(v) = weak.upgrade() {
                 v.refresh_agents();
             }
@@ -447,51 +643,66 @@ impl View {
             }
             glib::Propagation::Stop
         });
-        let weak = Rc::downgrade(&view);
-        event.connect_button_press_event(move |_, e| {
-            if let Some(v) = weak.upgrade() {
-                if e.button() == 1 {
-                    let (x, y) = e.root();
-                    v.drag.set(Some((x, y, e.time())));
-                    v.dragging.set(false);
+        for event in [&event, &drag_grip] {
+            let weak = Rc::downgrade(&view);
+            event.connect_button_press_event(move |_, e| {
+                if let Some(v) = weak.upgrade() {
+                    if e.button() == 1 {
+                        let (x, y) = e.root();
+                        let (wx, wy) = v.pet.position();
+                        v.drag.set(Some((x, y, wx, wy)));
+                        v.dragging.set(false);
+                    }
+                    return glib::Propagation::Stop;
                 }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        let weak = Rc::downgrade(&view);
-        event.connect_motion_notify_event(move |_, e| {
-            if let Some(v) = weak.upgrade()
-                && let Some((x, y, time)) = v.drag.get()
-            {
-                let (nx, ny) = e.root();
-                if !v.dragging.get() && ((nx - x).abs() > 5. || (ny - y).abs() > 5.) {
-                    v.dragging.set(true);
-                    v.pet.begin_move_drag(1, x as i32, y as i32, time);
+                glib::Propagation::Proceed
+            });
+            let weak = Rc::downgrade(&view);
+            event.connect_motion_notify_event(move |_, e| {
+                if !e.state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                    if let Some(v) = weak.upgrade() {
+                        v.drag.set(None);
+                        v.dragging.set(false);
+                    }
+                    return glib::Propagation::Proceed;
                 }
-            }
-            glib::Propagation::Proceed
-        });
-        let weak = Rc::downgrade(&view);
-        event.connect_button_release_event(move |_, e| {
-            if let Some(v) = weak.upgrade() {
-                if e.button() == 3 {
-                    v.pet_menu(e);
-                } else if e.button() == 1 && v.drag.take().is_some() && !v.dragging.get() {
-                    v.expanded.set(!v.expanded.get());
-                    v.refresh_pet_cards();
+                if let Some(v) = weak.upgrade()
+                    && let Some((x, y, wx, wy)) = v.drag.get()
+                {
+                    let (nx, ny) = e.root();
+                    if !v.dragging.get() && ((nx - x).abs() > 5. || (ny - y).abs() > 5.) {
+                        v.dragging.set(true);
+                    }
+                    if v.dragging.get() {
+                        v.pet
+                            .move_(wx + (nx - x).round() as i32, wy + (ny - y).round() as i32);
+                    }
                 }
-                v.persist();
-            }
-            glib::Propagation::Stop
-        });
+                glib::Propagation::Proceed
+            });
+            let weak = Rc::downgrade(&view);
+            event.connect_button_release_event(move |_, e| {
+                if let Some(v) = weak.upgrade() {
+                    if e.button() == 3 {
+                        v.pet_menu(e);
+                    } else if e.button() == 1 && v.drag.take().is_some() && !v.dragging.get() {
+                        v.quick_menu(e);
+                    }
+                    v.persist();
+                }
+                glib::Propagation::Stop
+            });
+        }
         let weak = Rc::downgrade(&view);
         view.pet.connect_size_allocate(move |window, allocation| {
             if weak.upgrade().is_none() {
                 return;
             }
             if let Some(display) = gdk::Display::default()
-                && let Some(monitor) = display.primary_monitor().or_else(|| display.monitor(0))
+                && let Some(monitor) = window
+                    .window()
+                    .and_then(|window| display.monitor_at_window(&window))
+                    .or_else(|| display.primary_monitor())
             {
                 let area = monitor.workarea();
                 let (x, y) = window.position();
@@ -507,6 +718,37 @@ impl View {
                     window.move_(nx, ny);
                 }
             }
+        });
+        let weak = Rc::downgrade(&view);
+        view.calendar.connect_day_selected(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.refresh_calendar();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.calendar.connect_month_changed(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.refresh_calendar();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        back.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.return_work();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.snooze_button.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.snooze_guard();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        view.overlay.connect_delete_event(move |_, _| {
+            if let Some(v) = weak.upgrade() {
+                v.snooze_guard();
+            }
+            glib::Propagation::Stop
         });
         view.settings();
         view.refresh();
@@ -558,7 +800,7 @@ impl View {
                     &active
                         .as_ref()
                         .map(|t| format!("#1 {}", t.title))
-                        .unwrap_or_else(|| "Anchor".into()),
+                        .unwrap_or_else(|| "Ready to focus".into()),
                 );
                 self.step.set_text(
                     &active
@@ -576,30 +818,19 @@ impl View {
                                 .unwrap_or_default()
                         })
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "No active task".into()),
+                        .unwrap_or_else(|| "Choose a next step in Tasks".into()),
                 );
-                if let Some(actions) = self
-                    .toggle
-                    .parent()
-                    .and_then(|w| w.downcast::<gtk::Box>().ok())
-                    && let Some(top) = self
-                        .title
-                        .parent()
-                        .and_then(|w| w.downcast::<gtk::Box>().ok())
-                {
-                    let shell = top.parent().unwrap().downcast::<gtk::Box>().unwrap();
-                    let desired: &gtk::Box = if id.is_some() { &shell } else { &top };
-                    if actions.parent().as_ref() != Some(desired.upcast_ref()) {
-                        if let Some(parent) =
-                            actions.parent().and_then(|w| w.downcast::<gtk::Box>().ok())
-                        {
-                            parent.remove(&actions);
-                        }
-                        desired.pack_end(&actions, false, false, 0);
-                    }
+                self.title.show();
+                let focus = self.mode.active_id().as_deref() != Some("tasks");
+                if let Some(top) = self.title.parent() {
+                    top.set_no_show_all(true);
+                    top.set_visible(focus);
                 }
                 self.step.set_no_show_all(true);
-                self.step.set_visible(id.is_some());
+                self.step.set_visible(focus && id.is_some());
+                if let Some(controls) = self.time.parent() {
+                    controls.set_visible(focus && id.is_some());
+                }
                 self.toggle.set_visible(id.is_some());
                 self.done.set_visible(id.is_some());
                 self.time.set_visible(id.is_some());
@@ -623,40 +854,172 @@ impl View {
                             );
                         }
                         self.task_lists[index].pack_start(
-                            &self.task_row(task, i, max),
+                            &self.task_row(task, Some(i), max),
                             false,
                             false,
                             0,
                         );
                     }
                     if tasks.is_empty() {
-                        self.task_lists[index].pack_start(
-                            &label("No tasks yet", "hud-step"),
+                        let empty = gtk::Box::new(Vertical, 10);
+                        empty.set_border_width(20);
+                        empty.pack_start(
+                            &label(
+                                if index == 2 {
+                                    "No completed tasks"
+                                } else {
+                                    "Your task list is empty"
+                                },
+                                "section-title",
+                            ),
                             false,
                             false,
                             0,
                         );
+                        empty.pack_start(
+                            &label(
+                                if index == 2 {
+                                    "Tasks you finish will appear here."
+                                } else {
+                                    "Add something to work on. Agent threads are in Activity."
+                                },
+                                "field-hint",
+                            ),
+                            false,
+                            false,
+                            0,
+                        );
+                        if index != 2 {
+                            let add =
+                                icon_button("list-add-symbolic", "Add a task", "fa-btn-primary");
+                            add.set_label("Add task");
+                            add.set_halign(gtk::Align::Start);
+                            let weak = Rc::downgrade(self);
+                            add.connect_clicked(move |_| {
+                                if let Some(v) = weak.upgrade() {
+                                    v.capture();
+                                }
+                            });
+                            empty.pack_start(&add, false, false, 0);
+                        }
+                        self.task_lists[index].pack_start(&empty, false, false, 0);
                     }
                 }
                 Err(e) => self.fail(e),
             }
             self.task_lists[index].show_all();
         }
+        self.refresh_task_preview();
         self.refresh_agents();
+        self.refresh_calendar();
         self.refresh_pet_cards();
         self.update_timer_label();
     }
-    fn task_row(self: &Rc<Self>, task: &Task, rank: usize, max: usize) -> gtk::Box {
+    fn refresh_task_preview(self: &Rc<Self>) {
+        clear(&self.task_preview);
+        let visible = self.mode.active_id().as_deref() == Some("tasks");
+        self.task_preview.set_visible(visible);
+        if !visible {
+            return;
+        }
+        let tasks = self.store.borrow().list("today").unwrap_or_default();
+        self.task_preview.pack_start(
+            &label(&format!("Today · {}", tasks.len()), "field-label"),
+            false,
+            false,
+            5,
+        );
+        if tasks.is_empty() {
+            self.task_preview.pack_start(
+                &label("No tasks yet. Use Add task to get started.", "field-hint"),
+                false,
+                false,
+                5,
+            );
+        }
+        for task in tasks.iter().take(3) {
+            let row = gtk::Box::new(Vertical, 7);
+            class(&row, "compact-task");
+            let title = label(&task.title, "hud-title");
+            title.set_max_width_chars(28);
+            title.set_tooltip_text(Some(&task.title));
+            row.pack_start(&title, false, false, 0);
+            let actions = gtk::Box::new(Horizontal, 6);
+            let id = task.id;
+            let done = icon_button("object-select-symbolic", "Mark task done", "fa-btn");
+            done.set_label("Done");
+            let weak = Rc::downgrade(self);
+            done.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.complete_task(id);
+                }
+            });
+            actions.pack_start(&done, false, false, 0);
+            let edit = icon_button("document-edit-symbolic", "Edit task", "fa-btn-ghost");
+            edit.set_label("Edit");
+            let weak = Rc::downgrade(self);
+            edit.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.edit_task(Some(id), false);
+                }
+            });
+            actions.pack_start(&edit, false, false, 0);
+            let more = gtk::MenuButton::new();
+            more.set_label("⋯");
+            more.set_tooltip_text(Some("More task actions"));
+            class(&more, "fa-btn-ghost");
+            let menu = gtk::Menu::new();
+            for (title, operation) in [
+                ("Start focus", 0),
+                ("Subtasks", 1),
+                ("Move to Inbox", 2),
+                ("Delete task…", 3),
+            ] {
+                let item = gtk::MenuItem::with_label(title);
+                let weak = Rc::downgrade(self);
+                item.connect_activate(move |_| {
+                    if let Some(v) = weak.upgrade() {
+                        match operation {
+                            0 => {
+                                v.change(|s| s.focus(id));
+                                v.mode.set_active_id(Some("focus"));
+                                v.timer.borrow_mut().running = true;
+                                v.timer.borrow_mut().last = Instant::now();
+                                v.refresh();
+                            }
+                            1 => v.subtasks(id),
+                            2 => v.change(|s| s.move_bucket(id, "inbox")),
+                            _ => {
+                                if v.confirm("Delete this task? This cannot be undone.") {
+                                    v.change(|s| s.delete(id));
+                                }
+                            }
+                        }
+                    }
+                });
+                menu.append(&item);
+            }
+            menu.show_all();
+            more.set_popup(Some(&menu));
+            actions.pack_end(&more, false, false, 0);
+            row.pack_start(&actions, false, false, 0);
+            self.task_preview.pack_start(&row, false, false, 0);
+        }
+        for child in self.task_preview.children() {
+            child.show_all();
+        }
+    }
+    fn task_row(self: &Rc<Self>, task: &Task, rank: Option<usize>, max: usize) -> gtk::Box {
         let row = gtk::Box::new(Vertical, 5);
         class(&row, "card-row");
-        if task.bucket == "today" && rank == 0 {
+        if self.timer.borrow().active == Some(task.id) {
             class(&row, "active-row");
-        } else if task.bucket == "today" && rank >= max {
+        } else if task.bucket == "today" && rank.is_some_and(|rank| rank >= max) {
             class(&row, "waiting-row");
         }
         row.set_border_width(0);
         let top = gtk::Box::new(Horizontal, 5);
-        let name = if task.bucket == "today" {
+        let name = if let Some(rank) = rank.filter(|_| task.bucket == "today") {
             format!("#{} {}", rank + 1, task.title)
         } else {
             task.title.clone()
@@ -694,6 +1057,14 @@ impl View {
             desc.set_max_width_chars(64);
             row.pack_start(&desc, false, false, 0);
         }
+        if rank.is_some() && !task.scheduled_date.is_empty() {
+            row.pack_start(
+                &label(&format!("Scheduled · {}", task.scheduled_date), "hud-step"),
+                false,
+                false,
+                0,
+            );
+        }
         let controls = gtk::Box::new(Horizontal, 4);
         row.pack_start(&controls, false, false, 0);
         let overflow = gtk::MenuButton::new();
@@ -707,7 +1078,7 @@ impl View {
                 if task.bucket == "done" {
                     "Reopen"
                 } else {
-                    "Focus"
+                    "Start"
                 },
                 0,
             ),
@@ -738,7 +1109,19 @@ impl View {
             let activate = move || {
                 if let Some(v) = weak.upgrade() {
                     match action {
-                        0 => v.change(|s| s.focus(id)),
+                        0 => {
+                            let is_active = v.timer.borrow().active == Some(id);
+                            if is_active {
+                                v.toggle_timer();
+                                v.refresh();
+                            } else {
+                                v.change(|s| s.focus(id));
+                                v.mode.set_active_id(Some("focus"));
+                                v.timer.borrow_mut().running = true;
+                                v.timer.borrow_mut().last = Instant::now();
+                                v.refresh();
+                            }
+                        }
                         1 => v.edit_task(Some(id), false),
                         2 => v.subtasks(id),
                         3 => v.links(id),
@@ -753,7 +1136,7 @@ impl View {
                             if done {
                                 v.done_notes(id);
                             } else {
-                                v.change(|s| s.complete(id));
+                                v.complete_task(id);
                             }
                         }
                         5 => {
@@ -787,9 +1170,12 @@ impl View {
                     },
                     "fa-btn-ghost",
                 );
-                if action == 0 && task.bucket == "today" && rank == 0 {
-                    b.set_label("Active");
-                    b.set_sensitive(false);
+                if action == 0 && self.timer.borrow().active == Some(task.id) {
+                    b.set_label(if self.timer.borrow().running {
+                        "Pause"
+                    } else {
+                        "Start"
+                    });
                 }
                 b.connect_clicked(move |_| activate());
                 controls.pack_start(&b, false, false, 0);
@@ -862,31 +1248,106 @@ impl View {
         dialog
     }
     fn edit_task(self: &Rc<Self>, id: Option<i64>, interrupt: bool) {
+        self.edit_task_for(id, interrupt, None);
+    }
+    fn edit_task_for(self: &Rc<Self>, id: Option<i64>, interrupt: bool, day: Option<String>) {
         let existing = id.and_then(|id| self.store.borrow().get(id).ok().flatten());
-        let dialog = self.dialog(if interrupt { "Interrupt task" } else { "Task" });
+        let dialog = self.dialog(if interrupt {
+            "Interrupt task"
+        } else if id.is_some() {
+            "Edit task"
+        } else {
+            "New task"
+        });
+        class(&dialog, "task-editor");
+        dialog.set_default_size(460, -1);
+        dialog.set_resizable(false);
+        let area = dialog.content_area();
+        area.set_spacing(14);
+        let heading = gtk::Box::new(Horizontal, 10);
+        heading.pack_start(
+            &gtk::Image::from_icon_name(
+                Some(if interrupt {
+                    "media-playback-start-symbolic"
+                } else {
+                    "view-list-symbolic"
+                }),
+                gtk::IconSize::LargeToolbar,
+            ),
+            false,
+            false,
+            0,
+        );
+        let intro = gtk::Box::new(Vertical, 3);
+        intro.pack_start(
+            &label(
+                if interrupt {
+                    "Handle something urgent"
+                } else if id.is_some() {
+                    "Edit task"
+                } else {
+                    "What do you want to work on?"
+                },
+                "panel-heading",
+            ),
+            false,
+            false,
+            0,
+        );
+        intro.pack_start(
+            &label(
+                if interrupt {
+                    "Your current task will wait until you finish this one."
+                } else {
+                    "Keep it small. You can add details later."
+                },
+                "field-hint",
+            ),
+            false,
+            false,
+            0,
+        );
+        heading.pack_start(&intro, true, true, 0);
+        area.pack_start(&heading, false, false, 0);
         let title = gtk::Entry::new();
-        title.set_placeholder_text(Some("Task title"));
+        title.set_widget_name("task-title-input");
+        title.set_placeholder_text(Some("e.g. Review the release checklist"));
         title.set_activates_default(true);
         let step = gtk::Entry::new();
-        step.set_placeholder_text(Some("Next step"));
+        step.set_placeholder_text(Some("e.g. Open the checklist and review the first item"));
+        step.set_activates_default(true);
         let due = gtk::Entry::new();
-        due.set_placeholder_text(Some("Due time (optional, e.g. 14:00)"));
+        due.set_placeholder_text(Some("HH:MM"));
+        due.set_activates_default(true);
+        due.set_input_purpose(gtk::InputPurpose::Digits);
+        let date = gtk::Entry::new();
+        date.set_placeholder_text(Some("No date"));
+        date.set_width_chars(12);
+        date.set_activates_default(true);
+        date.set_text(&day.unwrap_or_else(focus_anchor_core::calendar::today));
         let kind = gtk::ComboBoxText::new();
-        kind.append(Some("support"), "Support / quick win");
-        kind.append(Some("major"), "Major");
+        kind.append(Some("support"), "Quick task");
+        kind.append(Some("major"), "Focus session");
         kind.set_active_id(Some("support"));
+        kind.set_hexpand(true);
         let bucket = gtk::ComboBoxText::new();
         bucket.append(Some("today"), "Today");
-        bucket.append(Some("inbox"), "Inbox");
+        bucket.append(Some("inbox"), "Inbox · later");
         bucket.set_active_id(Some("today"));
+        bucket.set_hexpand(true);
         let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         let description = gtk::TextView::with_buffer(&buffer);
         description.set_wrap_mode(gtk::WrapMode::WordChar);
-        description.set_size_request(-1, 90);
-        if let Some(task) = existing {
+        description.set_top_margin(8);
+        description.set_bottom_margin(8);
+        description.set_left_margin(8);
+        description.set_right_margin(8);
+        description.set_size_request(-1, 76);
+        if let Some(task) = &existing {
             title.set_text(&task.title);
             step.set_text(&task.next_step);
             due.set_text(&task.due_time);
+            date.set_text(&task.scheduled_date);
             kind.set_active_id(Some(&task.kind));
             bucket.set_active_id(Some(if task.bucket == "inbox" {
                 "inbox"
@@ -895,18 +1356,170 @@ impl View {
             }));
             buffer.set_text(&task.description);
         }
-        for widget in [
-            title.clone().upcast::<gtk::Widget>(),
-            kind.clone().upcast(),
-            bucket.clone().upcast(),
-            step.clone().upcast(),
-            due.clone().upcast(),
-            scroll(&description).upcast(),
-        ] {
-            dialog.content_area().pack_start(&widget, false, false, 0);
+        if id.is_none() && !interrupt {
+            if date.text().as_str() > focus_anchor_core::calendar::today().as_str() {
+                bucket.set_active_id(Some("inbox"));
+            }
+            let queue = bucket.clone();
+            date.connect_changed(move |date| {
+                if date.text().as_str() > focus_anchor_core::calendar::today().as_str() {
+                    queue.set_active_id(Some("inbox"));
+                }
+            });
+        }
+        area.pack_start(&form_field("Task title", &title, None), false, false, 0);
+        let choices = gtk::Box::new(Horizontal, 12);
+        choices.set_homogeneous(true);
+        choices.pack_start(
+            &form_field(
+                "Task type",
+                &kind,
+                Some("Quick win or a longer block of work."),
+            ),
+            true,
+            true,
+            0,
+        );
+        choices.pack_start(
+            &form_field(
+                "Add to",
+                &bucket,
+                Some("Today to work on it; Inbox to save for later."),
+            ),
+            true,
+            true,
+            0,
+        );
+        bucket.set_sensitive(id.is_none() && !interrupt);
+        if interrupt {
+            bucket.set_active_id(Some("today"));
+        }
+        area.pack_start(&choices, false, false, 0);
+        let dates = gtk::Box::new(Horizontal, 6);
+        dates.pack_start(&date, true, true, 0);
+        let picker = gtk::MenuButton::new();
+        class(&picker, "fa-btn");
+        picker.set_image(Some(&gtk::Image::from_icon_name(
+            Some("x-office-calendar-symbolic"),
+            gtk::IconSize::Menu,
+        )));
+        picker.set_tooltip_text(Some("Choose scheduled date"));
+        let popover = gtk::Popover::new(Some(&picker));
+        let calendar = gtk::Calendar::new();
+        let initial = chrono::NaiveDate::parse_from_str(&date.text(), "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive());
+        {
+            use chrono::Datelike;
+            calendar.select_month(initial.month0(), initial.year() as u32);
+            calendar.select_day(initial.day());
+        }
+        popover.add(&calendar);
+        calendar.show();
+        picker.set_popover(Some(&popover));
+        let selected_date = date.clone();
+        let close = popover.clone();
+        calendar.connect_day_selected(move |calendar| {
+            let (y, m, d) = calendar.date();
+            selected_date.set_text(&format!("{y:04}-{:02}-{d:02}", m + 1));
+            close.popdown();
+        });
+        dates.pack_start(&picker, false, false, 0);
+        let today = button("Today", "fa-btn");
+        let entry = date.clone();
+        today.connect_clicked(move |_| entry.set_text(&focus_anchor_core::calendar::today()));
+        dates.pack_start(&today, false, false, 0);
+        area.pack_start(
+            &form_field(
+                "Scheduled date",
+                &dates,
+                Some("Future tasks go to Inbox and appear on your calendar."),
+            ),
+            false,
+            false,
+            0,
+        );
+        let details = gtk::Expander::new(Some("More details · optional"));
+        let fields = gtk::Box::new(Vertical, 12);
+        fields.set_margin_top(12);
+        fields.pack_start(
+            &form_field(
+                "Next step",
+                &step,
+                Some("A small action to help you get started."),
+            ),
+            false,
+            false,
+            0,
+        );
+        fields.pack_start(
+            &form_field(
+                "Due time",
+                &due,
+                Some("Optional, in 24-hour format. For example, 14:00."),
+            ),
+            false,
+            false,
+            0,
+        );
+        fields.pack_start(
+            &form_field("Notes", &scroll(&description), None),
+            false,
+            false,
+            0,
+        );
+        details.add(&fields);
+        details.set_expanded(existing.as_ref().is_some_and(|t| {
+            !t.next_step.is_empty() || !t.due_time.is_empty() || !t.description.is_empty()
+        }));
+        area.pack_start(&details, false, false, 0);
+        let error = label("", "form-error");
+        error.set_line_wrap(true);
+        error.set_ellipsize(pango::EllipsizeMode::None);
+        error.set_no_show_all(true);
+        area.pack_start(&error, false, false, 0);
+        if let Some(button) = dialog
+            .widget_for_response(gtk::ResponseType::Accept)
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+        {
+            button.set_label(if interrupt {
+                "Start task"
+            } else if id.is_some() {
+                "Save changes"
+            } else {
+                "Add task"
+            });
         }
         dialog.show_all();
+        title.grab_focus();
         while dialog.run() == gtk::ResponseType::Accept {
+            error.hide();
+            title.style_context().remove_class("invalid");
+            date.style_context().remove_class("invalid");
+            due.style_context().remove_class("invalid");
+            if title.text().trim().is_empty() {
+                error.set_text("Enter a task title to continue.");
+                error.show();
+                class(&title, "invalid");
+                title.grab_focus();
+                continue;
+            }
+            if focus_anchor_core::calendar::validate_date(date.text().trim()).is_err() {
+                error.set_text("Choose a valid date or use YYYY-MM-DD.");
+                error.show();
+                class(&date, "invalid");
+                date.grab_focus();
+                continue;
+            }
+            if !due.text().trim().is_empty()
+                && chrono::NaiveTime::parse_from_str(due.text().trim(), "%H:%M").is_err()
+            {
+                details.set_expanded(true);
+                error.set_text("Enter the due time as HH:MM, for example 14:00.");
+                error.show();
+                class(&due, "invalid");
+                due.grab_focus();
+                continue;
+            }
             let result = {
                 let mut s = self.store.borrow_mut();
                 let kind = kind.active_id().unwrap_or_else(|| "support".into());
@@ -920,8 +1533,9 @@ impl View {
                         &text(&buffer),
                         &due.text(),
                     )
+                    .and_then(|_| s.schedule_task(id, date.text().trim()))
                 } else {
-                    s.add(
+                    s.add_on(
                         &title.text(),
                         &kind,
                         &bucket,
@@ -929,6 +1543,7 @@ impl View {
                         &text(&buffer),
                         &due.text(),
                         interrupt,
+                        date.text().trim(),
                     )
                     .map(|_| ())
                 }
@@ -936,18 +1551,17 @@ impl View {
             match result {
                 Ok(()) => {
                     self.refresh();
+                    if interrupt {
+                        self.mode.set_active_id(Some("focus"));
+                        self.timer.borrow_mut().running = true;
+                        self.timer.borrow_mut().last = Instant::now();
+                        self.update_timer_label();
+                    }
                     break;
                 }
                 Err(e) => {
-                    let message = gtk::MessageDialog::new(
-                        Some(&dialog),
-                        gtk::DialogFlags::MODAL,
-                        gtk::MessageType::Error,
-                        gtk::ButtonsType::Close,
-                        &e.to_string(),
-                    );
-                    message.run();
-                    dispose(message);
+                    error.set_text(&e.to_string());
+                    error.show();
                 }
             }
         }
@@ -1309,11 +1923,7 @@ impl View {
             preview.set_from_pixbuf(Some(sprite.frame(0, 0)));
         }
         tile.pack_start(&preview, true, true, 0);
-        let title = pet
-            .map(|p| {
-                p.name.as_str()
-            })
-            .unwrap_or("None");
+        let title = pet.map(|p| p.name.as_str()).unwrap_or("None");
         let name = label(title, "section-title");
         name.set_max_width_chars(16);
         tile.pack_start(&name, false, false, 0);
@@ -1588,6 +2198,91 @@ impl View {
             card.upcast()
         }
     }
+    fn show_calendar(self: &Rc<Self>) {
+        self.show_queue();
+        self.notebook.set_current_page(Some(4));
+        self.refresh_calendar();
+    }
+    fn refresh_calendar(self: &Rc<Self>) {
+        let (year, month, day) = self.calendar.date();
+        let date = format!("{year:04}-{:02}-{day:02}", month + 1);
+        let prefix = &date[..7];
+        self.calendar.clear_marks();
+        if let Ok(counts) = self.store.borrow().calendar_counts(prefix) {
+            for date in counts.keys() {
+                if let Ok(day) = date[8..].parse() {
+                    self.calendar.mark_day(day);
+                }
+            }
+        }
+        clear(&self.calendar_list);
+        let toolbar = gtk::Box::new(Horizontal, 6);
+        toolbar.pack_start(&label(&date, "section-title"), true, true, 0);
+        let add = icon_button("list-add-symbolic", "Add task on this date", "fa-btn-ghost");
+        let weak = Rc::downgrade(self);
+        let selected = date.clone();
+        add.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.edit_task_for(None, false, Some(selected.clone()));
+            }
+        });
+        toolbar.pack_end(&add, false, false, 0);
+        self.calendar_list.pack_start(&toolbar, false, false, 0);
+        let tasks = self.store.borrow().calendar_tasks(&date);
+        match tasks {
+            Ok(tasks) => {
+                if tasks.is_empty() {
+                    self.calendar_list.pack_start(
+                        &label("No tasks on this date", "hud-step"),
+                        false,
+                        false,
+                        12,
+                    );
+                }
+                for task in tasks {
+                    self.calendar_list.pack_start(
+                        &self.task_row(&task, None, usize::MAX),
+                        false,
+                        false,
+                        0,
+                    );
+                }
+            }
+            Err(error) => self.fail(error),
+        }
+        self.calendar_list.show_all();
+    }
+    fn quick_menu(self: &Rc<Self>, event: &gdk::EventButton) {
+        let menu = gtk::Menu::new();
+        for (title, action) in [
+            ("Add task", 0),
+            ("Tasks", 1),
+            ("Calendar", 2),
+            ("Activity", 3),
+            ("Choose pet…", 4),
+        ] {
+            let item = gtk::MenuItem::with_label(title);
+            let weak = Rc::downgrade(self);
+            item.connect_activate(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    match action {
+                        0 => v.capture(),
+                        1 => v.show_queue(),
+                        2 => v.show_calendar(),
+                        3 => {
+                            v.show_queue();
+                            v.notebook.set_current_page(Some(3));
+                        }
+                        _ => v.choose_pet(),
+                    }
+                }
+            });
+            menu.append(&item);
+        }
+        menu.show_all();
+        menu.popup_at_pointer(Some(event));
+    }
+
     fn toggle_activity(self: &Rc<Self>) {
         self.expanded.set(!self.expanded.get());
         self.refresh_pet_cards();
@@ -1599,16 +2294,18 @@ impl View {
             .iter()
             .filter(|s| s.status == "running" || s.status == "waiting")
             .count();
-        self.activity.set_label(
-            if active == 0 {
-                String::new()
-            } else {
-                active.to_string()
-            }
-            .as_str(),
-        );
+        self.activity.set_label(&if active == 0 {
+            "Activity".to_owned()
+        } else {
+            format!("Activity {active}")
+        });
         self.activity
             .set_tooltip_text(Some(&format!("Activity · {active} active sessions")));
+        let heading = label("Agent activity", "field-label");
+        heading.set_margin_start(10);
+        heading.set_margin_top(10);
+        heading.set_margin_bottom(4);
+        self.pet_cards.pack_start(&heading, false, false, 0);
         let visible = list
             .iter()
             .filter(|s| {
@@ -1637,7 +2334,7 @@ impl View {
                 .pack_start(&label("No recent activity", "hud-step"), false, false, 10);
         }
         drop(list);
-        let all = button("View all", "fa-btn-ghost");
+        let all = button("All activity", "fa-btn-ghost");
         let weak = Rc::downgrade(self);
         all.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
@@ -1679,12 +2376,17 @@ impl View {
         let filter = self.filter.active_id().unwrap_or_else(|| "all".into());
         let items = self.sessions.borrow();
         let query = self.search.text().to_lowercase();
+        let status = self
+            .status_filter
+            .active_id()
+            .unwrap_or_else(|| "all".into());
         for session in items
             .iter()
             .filter(|s| {
                 (filter == "all"
                     || (filter == "running" && s.status == "running")
                     || filter == s.source)
+                    && (status == "all" || status == s.status)
                     && format!("{} {}", s.title, s.action)
                         .to_lowercase()
                         .contains(&query)
@@ -1723,18 +2425,53 @@ impl View {
         self.agents_box.show_all();
     }
     fn update_timer_label(&self) {
+        let date = chrono::Local::now().format("%a, %d %b").to_string();
+        if self.date_label.text().as_str() != date {
+            self.date_label.set_text(&date);
+        }
         self.banner.set_visible(!self.banner.text().is_empty());
         let timer = self.timer.borrow();
         let text = format!("{:02}:{:02}", timer.remaining / 60, timer.remaining % 60);
         if self.time.text().as_str() != text {
             self.time.set_text(&text);
         }
-        let button = if timer.running { "Pause" } else { "Start" };
-        if self.toggle.label().as_deref() != Some(button) {
-            self.toggle.set_label(button);
+        let tip = if timer.running {
+            "Pause task"
+        } else {
+            "Start task"
+        };
+        self.toggle
+            .set_label(if timer.running { "Pause" } else { "Start" });
+        if self.toggle.tooltip_text().as_deref() != Some(tip) {
+            self.toggle.set_tooltip_text(Some(tip));
+            self.toggle.set_image(Some(&gtk::Image::from_icon_name(
+                Some(if timer.running {
+                    "media-playback-pause-symbolic"
+                } else {
+                    "media-playback-start-symbolic"
+                }),
+                gtk::IconSize::Menu,
+            )));
+        }
+        self.ongoing.set_visible(
+            timer.active.is_some() && self.mode.active_id().as_deref() != Some("tasks"),
+        );
+        let status = format!(
+            "{} · {text}",
+            if timer.running {
+                "In progress"
+            } else {
+                "Ready"
+            }
+        );
+        if self.ongoing.text().as_str() != status {
+            self.ongoing.set_text(&status);
         }
     }
     fn toggle_timer(&self) {
+        if self.mode.active_id().as_deref() == Some("tasks") {
+            self.mode.set_active_id(Some("focus"));
+        }
         let mut timer = self.timer.borrow_mut();
         if timer.active.is_none() {
             return;
@@ -1774,68 +2511,202 @@ impl View {
                 self.fail("Start the timer from your work window first");
             }
         }
-        self.snooze
-            .set(Some(Instant::now() + Duration::from_secs(120)));
+        self.detour_guard.borrow_mut().reset_detour();
+        self.overlay.hide();
     }
-    fn guard(&self) {
-        if !self.timer.borrow().running
-            || self.store.borrow().setting("guard_enabled") != "1"
-            || self
-                .snooze
-                .get()
-                .is_some_and(|until| Instant::now() < until)
+    fn guard(self: &Rc<Self>) {
+        use focus_anchor_core::{GuardConfig, GuardState, WindowInfo};
+        let config = {
+            let store = self.store.borrow();
+            GuardConfig {
+                enabled: store.setting("guard_enabled") == "1",
+                chat_detour_seconds: store.number("chat_detour_seconds", 120) as i64,
+                entertainment_detour_seconds: store.number("entertainment_detour_seconds", 20)
+                    as i64,
+                chat_keywords: store
+                    .setting("chat_keywords")
+                    .split(',')
+                    .map(|word| word.trim().to_lowercase())
+                    .filter(|word| !word.is_empty())
+                    .collect(),
+                entertainment_keywords: store
+                    .setting("entertainment_keywords")
+                    .split(',')
+                    .map(|word| word.trim().to_lowercase())
+                    .filter(|word| !word.is_empty())
+                    .collect(),
+            }
+        };
+        let active = desktop::active()
+            .map(|window| WindowInfo::new(window.id as i64, &window.class, &window.title));
+        let own = active.as_ref().is_some_and(|window| {
+            let class = window.wm_class.to_lowercase();
+            class.contains("focus-anchor") || class.contains("achor")
+        });
+        let enabled = config.enabled;
+        let running = self.timer.borrow().running;
+        let result = {
+            let mut guard = self.detour_guard.borrow_mut();
+            guard.update_config(config);
+            guard.tick(
+                self.started.elapsed().as_secs_f64(),
+                active,
+                own,
+                self.timer.borrow().running,
+            )
+        };
+        if result.work_window_changed
+            && let Some(window) = &result.window
+            && let Some(id) = self.timer.borrow().active
+            && let Err(error) =
+                self.store
+                    .borrow()
+                    .work_window(id, window.window_id as u32, &window.title)
         {
-            return;
+            self.fail(error);
         }
-        let Some(window) = desktop::active() else {
+        match result.state {
+            GuardState::TriggerOverlay => {
+                self.banner.set_text("Time to return to your task");
+                self.show_detour(if result.category == "chat" {
+                    "Chat grace period ended."
+                } else {
+                    "Distraction grace period ended."
+                });
+            }
+            GuardState::Detour => {
+                let seconds = result.remaining_seconds.max(0);
+                self.banner.set_text(&format!(
+                    "{} · {:02}:{:02} left",
+                    if result.category == "chat" {
+                        "Chat"
+                    } else {
+                        "Distraction"
+                    },
+                    seconds / 60,
+                    seconds % 60
+                ));
+            }
+            GuardState::Work => {
+                self.overlay.hide();
+                self.banner.set_text("");
+            }
+            GuardState::Snoozed => self.overlay.hide(),
+            GuardState::Idle => {
+                if !enabled || !running {
+                    self.overlay.hide();
+                }
+            }
+        }
+    }
+    fn show_detour(&self, reason: &str) {
+        self.overlay_message
+            .set_text(&format!("{}\n{reason}", self.title.text()));
+        self.overlay.show_all();
+        self.overlay.present();
+    }
+    fn snooze_guard(&self) {
+        self.detour_guard
+            .borrow_mut()
+            .snooze(self.started.elapsed().as_secs_f64(), 120);
+        self.overlay.hide();
+        self.banner.set_text("Focus reminder paused for 2 minutes");
+    }
+    fn complete_task(self: &Rc<Self>, id: i64) {
+        let restore = {
+            let store = self.store.borrow();
+            store
+                .active()
+                .ok()
+                .flatten()
+                .is_some_and(|task| task.id == id)
+                && store
+                    .conn
+                    .query_row("SELECT COUNT(*) FROM interrupt_stack", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap_or(0)
+                    > 0
+        };
+        let result = self.store.borrow_mut().complete(id);
+        match result {
+            Ok(()) => {
+                self.refresh();
+                if restore && self.mode.active_id().as_deref() != Some("tasks") {
+                    self.return_work();
+                }
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn timebox_finished(self: &Rc<Self>) {
+        let Some(task) = self.store.borrow().active().ok().flatten() else {
             return;
         };
-        if window.class.to_lowercase().contains("focus-anchor")
-            || window.class.to_lowercase().contains("achor")
-        {
-            return;
-        }
-        if self
-            .store
-            .borrow()
-            .active()
-            .ok()
-            .flatten()
-            .and_then(|task| task.window_id)
-            == Some(window.id as i64)
-        {
-            *self.detour.borrow_mut() = None;
-            return;
-        }
-        let Some(entertainment) = desktop::classify(
-            &window.title,
-            &window.class,
-            &self.store.borrow().setting("chat_keywords"),
-            &self.store.borrow().setting("entertainment_keywords"),
-        ) else {
-            *self.detour.borrow_mut() = None;
-            return;
-        };
-        let mut detour = self.detour.borrow_mut();
-        if detour.as_ref().is_none_or(|(id, _)| *id != window.id) {
-            *detour = Some((window.id, Instant::now()));
-        }
-        let limit = self.store.borrow().number(
-            if entertainment {
-                "entertainment_detour_seconds"
-            } else {
-                "chat_detour_seconds"
-            },
-            if entertainment { 20 } else { 120 },
+        let dialog = gtk::Dialog::with_buttons(
+            Some("Timebox finished"),
+            Some(&self.pet),
+            gtk::DialogFlags::MODAL,
+            &[
+                ("Pause", gtk::ResponseType::Cancel),
+                ("Next task", gtk::ResponseType::Other(1)),
+                ("Continue 15 min", gtk::ResponseType::Accept),
+            ],
         );
-        if detour
-            .as_ref()
-            .is_some_and(|(_, start)| start.elapsed().as_secs() >= limit)
-        {
-            self.banner
-                .set_text("Return to your task using Back to work in the menu.");
+        dialog.set_default_size(420, 180);
+        dialog.content_area().set_border_width(16);
+        dialog.content_area().set_spacing(10);
+        dialog
+            .content_area()
+            .pack_start(&label(&task.title, "section-title"), false, false, 0);
+        let step = gtk::Entry::new();
+        step.set_placeholder_text(Some("Leave a next step"));
+        step.set_text(&task.next_step);
+        dialog.content_area().pack_start(&step, false, false, 0);
+        if let Some(button) = dialog.widget_for_response(gtk::ResponseType::Accept) {
+            class(&button, "fa-btn-primary");
         }
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(move |dialog, response| {
+            if let Some(view) = weak.upgrade() {
+                let current = view.timer.borrow().active;
+                if current != Some(task.id) {
+                    dispose(dialog.clone());
+                    return;
+                }
+                if response == gtk::ResponseType::Accept || response == gtk::ResponseType::Other(1)
+                {
+                    let result = view.store.borrow().edit(
+                        task.id,
+                        &task.title,
+                        &task.kind,
+                        &step.text(),
+                        &task.description,
+                        &task.due_time,
+                    );
+                    if let Err(error) = result {
+                        view.fail(error);
+                    }
+                    if response == gtk::ResponseType::Accept {
+                        let mut timer = view.timer.borrow_mut();
+                        timer.remaining = 15 * 60;
+                        timer.running = true;
+                        timer.last = Instant::now();
+                        drop(timer);
+                        view.banner.set_text("");
+                        view.refresh();
+                    } else {
+                        view.rotate();
+                    }
+                }
+            }
+            dispose(dialog.clone());
+        });
+        dialog.show_all();
+        dialog.present();
     }
+
     fn tick(self: &Rc<Self>) {
         self.ticks.set(self.ticks.get().wrapping_add(1));
         let mut next = None;
@@ -1859,19 +2730,15 @@ impl View {
                 *self.sessions.borrow_mut() = value;
             }
         }
-        if self.timer.borrow_mut().advance(Instant::now()) {
+        let finished = self.timer.borrow_mut().advance(Instant::now());
+        if finished {
             self.banner
                 .set_text("Timebox finished. Take a break or continue.");
+            self.timebox_finished();
         }
         self.update_timer_label();
         if self.prefs.borrow()["animate"] != false {
-            let row = if self.sessions.borrow().iter().any(|s| s.status == "running") {
-                7
-            } else if self.sessions.borrow().iter().any(|s| s.status == "waiting") {
-                6
-            } else {
-                0
-            };
+            let row = sessions::animation_row(&self.sessions.borrow(), self.timer.borrow().running);
             if let Some(animation) = self.animation.borrow_mut().as_mut() {
                 if row != animation.last_row {
                     animation.index = 0;
@@ -1891,28 +2758,29 @@ impl View {
         }
     }
     fn restore_positions(&self) {
-        if let Some(display) = gdk::Display::default()
-            && let Some(monitor) = display.primary_monitor().or_else(|| display.monitor(0))
-        {
-            let area = monitor.workarea();
+        if let Some(display) = gdk::Display::default() {
             let prefs = self.prefs.borrow();
-            let x = prefs["x"]
+            let saved = prefs["x"]
                 .as_i64()
-                .map(|v| v as i32)
-                .unwrap_or(area.x() + area.width() - 290)
-                .clamp(
-                    area.x(),
-                    area.x() + area.width() - self.pet.size().0.max(252),
+                .zip(prefs["y"].as_i64())
+                .map(|(x, y)| (x as i32, y as i32));
+            let monitor = saved
+                .and_then(|(x, y)| display.monitor_at_point(x, y))
+                .or_else(|| display.primary_monitor())
+                .or_else(|| display.monitor(0));
+            if let Some(monitor) = monitor {
+                let area = monitor.workarea();
+                let width = self.pet.size().0.max(252);
+                let height = self.pet.size().1.max(100);
+                let (x, y) = saved.unwrap_or((
+                    area.x() + area.width() - width - 20,
+                    area.y() + area.height() - height - 20,
+                ));
+                self.pet.move_(
+                    x.clamp(area.x(), (area.x() + area.width() - width).max(area.x())),
+                    y.clamp(area.y(), (area.y() + area.height() - height).max(area.y())),
                 );
-            let y = prefs["y"]
-                .as_i64()
-                .map(|v| v as i32)
-                .unwrap_or(area.y() + area.height() - 340)
-                .clamp(
-                    area.y(),
-                    area.y() + area.height() - self.pet.size().1.max(100),
-                );
-            self.pet.move_(x, y);
+            }
         }
     }
     pub fn persist(&self) {
@@ -1938,6 +2806,7 @@ impl View {
         }
     }
     pub fn shutdown(&self) {
+        self.overlay.hide();
         self.stop.store(true, Ordering::Relaxed);
         self.persist();
     }
@@ -1948,6 +2817,7 @@ impl View {
                 self.app.quit();
             }
             "QUEUE" => self.show_queue(),
+            "CALENDAR" => self.show_calendar(),
             "CAPTURE" => self.capture(),
             "SELA" => self.interrupt(),
             "PETS" => self.choose_pet(),
@@ -1985,6 +2855,7 @@ impl View {
             eprintln!("Smoke setup: {e}");
             std::process::exit(1);
         }
+        self.mode.set_active_id(Some("focus"));
         self.refresh();
         self.show_queue();
         *self.sessions.borrow_mut() = vec![
@@ -2016,7 +2887,7 @@ impl View {
                         "Native task HUD",
                         v.title.text().contains("Native Rust task"),
                     ),
-                    ("Queue pages", v.notebook.n_pages() == 5),
+                    ("Queue pages", v.notebook.n_pages() == 6),
                     ("BB, Codex, and Claude icons", crate::icons::available()),
                     (
                         "Default pet renders",
@@ -2059,6 +2930,41 @@ impl View {
                 checks.push(("Timer starts", v.timer.borrow().running));
                 v.toggle.emit_clicked();
                 checks.push(("Timer pauses", !v.timer.borrow().running));
+                v.timebox_finished();
+                for window in gtk::Window::list_toplevels() {
+                    if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                        && dialog.title().as_deref() == Some("Timebox finished")
+                    {
+                        dialog.response(gtk::ResponseType::Accept);
+                    }
+                }
+                checks.push((
+                    "Timebox continues for 15 minutes",
+                    v.timer.borrow().running && v.timer.borrow().remaining == 15 * 60,
+                ));
+                v.toggle.emit_clicked();
+                v.toggle.emit_clicked();
+                v.mode.set_active_id(Some("tasks"));
+                checks.push((
+                    "Task list mode pauses focus and shows tasks",
+                    !v.timer.borrow().running
+                        && v.task_preview.is_visible()
+                        && v.task_preview
+                            .children()
+                            .iter()
+                            .all(|child| child.is_visible())
+                        && !v.time.parent().unwrap().is_visible(),
+                ));
+                checks.push((
+                    "Task list mode persists",
+                    v.store.borrow().setting("companion_mode") == "tasks",
+                ));
+                v.mode.set_active_id(Some("focus"));
+                checks.push((
+                    "Focus mode restores the task title and controls",
+                    v.time.parent().unwrap().is_visible() && v.title.is_visible(),
+                ));
+
                 // Exercise modal construction and saving without touching the normal profile.
                 fn answer(accept: bool, title: Option<&str>) {
                     let title = title.map(str::to_owned);
@@ -2066,12 +2972,20 @@ impl View {
                         for window in gtk::Window::list_toplevels() {
                             if let Ok(dialog) = window.downcast::<gtk::Dialog>() {
                                 if let Some(title) = &title {
-                                    for child in dialog.content_area().children() {
-                                        if let Ok(entry) = child.downcast::<gtk::Entry>() {
-                                            entry.set_text(title);
-                                            break;
+                                    fn find_title(widget: &gtk::Widget, title: &str) {
+                                        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+                                            if entry.widget_name() == "task-title-input" {
+                                                entry.set_text(title);
+                                            }
+                                        } else if let Some(container) =
+                                            widget.downcast_ref::<gtk::Container>()
+                                        {
+                                            for child in container.children() {
+                                                find_title(&child, title);
+                                            }
                                         }
                                     }
+                                    find_title(dialog.content_area().upcast_ref(), title);
                                 }
                                 dialog.response(if accept {
                                     gtk::ResponseType::Accept
@@ -2082,6 +2996,48 @@ impl View {
                         }
                     });
                 }
+                let invalid_seen = Rc::new(Cell::new(false));
+                let seen = invalid_seen.clone();
+                let capture_path = dir.join("capture.png");
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("New task")
+                        {
+                            if let Some(window) = dialog.window() {
+                                let a = dialog.allocation();
+                                if let Some(image) = window.pixbuf(0, 0, a.width(), a.height()) {
+                                    let _ = image.savev(&capture_path, "png", &[]);
+                                }
+                            }
+                            dialog.response(gtk::ResponseType::Accept);
+                        }
+                    }
+                });
+                glib::timeout_add_local_once(Duration::from_millis(350), move || {
+                    fn error_visible(widget: &gtk::Widget) -> bool {
+                        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                            return label.text() == "Enter a task title to continue."
+                                && label.is_visible();
+                        }
+                        widget
+                            .downcast_ref::<gtk::Container>()
+                            .is_some_and(|c| c.children().iter().any(error_visible))
+                    }
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("New task")
+                        {
+                            seen.set(error_visible(dialog.upcast_ref()));
+                            dialog.response(gtk::ResponseType::Cancel);
+                        }
+                    }
+                });
+                v.capture();
+                checks.push((
+                    "Empty task title shows inline feedback and keeps the form open",
+                    invalid_seen.get(),
+                ));
                 answer(true, Some("Captured through native dialog"));
                 v.capture();
                 checks.push((
@@ -2101,6 +3057,78 @@ impl View {
                 v.links(id);
                 answer(true, None);
                 v.done_notes(id);
+                let before = v.timer.borrow().active;
+                let future = chrono::Local::now().date_naive() + chrono::Duration::days(10);
+                let date = future.format("%Y-%m-%d").to_string();
+                answer(true, Some("Calendar captured task"));
+                v.edit_task_for(None, false, Some(date.clone()));
+                let planned = v.store.borrow().calendar_tasks(&date).unwrap();
+                checks.push((
+                    "Calendar capture schedules future work",
+                    planned.len() == 1 && planned[0].bucket == "inbox",
+                ));
+                v.calendar.select_month(
+                    chrono::Datelike::month0(&future),
+                    chrono::Datelike::year(&future) as u32,
+                );
+                v.calendar.select_day(chrono::Datelike::day(&future));
+                v.refresh_calendar();
+                checks.push((
+                    "Calendar filters the selected date",
+                    v.calendar_list.children().len() == 2,
+                ));
+                checks.push((
+                    "Calendar does not switch the active task",
+                    v.timer.borrow().active == before,
+                ));
+                v.mode.set_active_id(Some("tasks"));
+                fn quick_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
+                    if let Some(button) = widget.downcast_ref::<gtk::Button>()
+                        && button.label().as_deref() == Some(name)
+                    {
+                        return Some(button.clone());
+                    }
+                    widget.downcast_ref::<gtk::Container>().and_then(|c| {
+                        c.children()
+                            .iter()
+                            .find_map(|child| quick_button(child, name))
+                    })
+                }
+                if let Some(edit) = quick_button(v.task_preview.upcast_ref(), "Edit") {
+                    let before = v.store.borrow().list("today").unwrap()[0].clone();
+                    answer(false, None);
+                    edit.emit_clicked();
+                    checks.push((
+                        "Quick Edit opens and cancels without changing the task",
+                        v.store
+                            .borrow()
+                            .get(before.id)
+                            .unwrap()
+                            .is_some_and(|task| {
+                                task.title == before.title
+                                    && task.bucket == before.bucket
+                                    && task.scheduled_date == before.scheduled_date
+                            }),
+                    ));
+                } else {
+                    checks.push((
+                        "Quick Edit opens and cancels without changing the task",
+                        false,
+                    ));
+                }
+                let completing = v.store.borrow().list("today").unwrap()[0].id;
+                if let Some(done) = quick_button(v.task_preview.upcast_ref(), "Done") {
+                    done.emit_clicked();
+                }
+                checks.push((
+                    "Quick Done completes the task from the companion",
+                    v.store
+                        .borrow()
+                        .get(completing)
+                        .unwrap()
+                        .is_some_and(|task| task.bucket == "done"),
+                ));
+                v.mode.set_active_id(Some("focus"));
                 let picker_path = dir.join("picker.png");
                 let picker_check = Rc::new(Cell::new(false));
                 let picker_result = picker_check.clone();
@@ -2175,6 +3203,10 @@ impl View {
                 ));
                 v.search.set_text("");
                 v.search.emit_by_name::<()>("search-changed", &[]);
+                v.show_detour("Test focus reminder");
+                checks.push(("Focus reminder opens", v.overlay.is_visible()));
+                v.snooze_button.emit_clicked();
+                checks.push(("Focus reminder can snooze", !v.overlay.is_visible()));
                 let imported = (|| -> Result<()> {
                     let folder = dir.join("source-pet");
                     fs::create_dir_all(&folder)?;

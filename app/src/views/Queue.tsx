@@ -4,8 +4,10 @@ import { t } from "../i18n";
 import { Btn, KindPicker, StepLine, TimeLine, useEscape } from "../ui";
 import { SubtaskList, ThreadChips } from "./Lists";
 import Settings from "./Settings";
+import Calendar from "./Calendar";
+import Activity from "./Activity";
 
-const TABS = ["today", "inbox", "done", "settings"] as const;
+const TABS = ["today", "inbox", "done", "activity", "calendar", "settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Queue(props: { params: Record<string, string> }) {
@@ -41,7 +43,7 @@ export default function Queue(props: { params: Record<string, string> }) {
     call("open_window", { kind, params: { task_id: String(id), ...extra } });
 
   const tabLabel = (k: Tab) => {
-    const name = t(`queue.tab_${k}`);
+    const name = k==="calendar"?"Calendar":k==="activity"?"Activity":t(`queue.tab_${k}`);
     if (k === "today") return [name, String(queue()?.today.length ?? 0)];
     if (k === "inbox" && queue()?.inbox.length) return [name, String(queue()!.inbox.length)];
     return [name, ""];
@@ -194,7 +196,7 @@ export default function Queue(props: { params: Record<string, string> }) {
           <Btn variant="ghost" icon="sort" label={t("queue.sort_quick")} title={t("queue.sort_quick_tip")} onClick={() => void op("sort", 0)} />
         </div>
         <div class="scroll grow col" style={{ "padding-right": "8px", "padding-bottom": "12px" }}>
-          <Show when={today().length} fallback={<div class="empty">{t("queue.today_empty")}</div>}>
+          <Show when={today().length} fallback={<div class="empty task-empty"><strong>Your task list is empty</strong><span>Add something to work on. Agent threads are in Activity.</span><Btn icon="plus" variant="primary" label="Add task" onClick={()=>void call("open_window",{kind:"capture",params:{}})}/></div>}>
             <For each={today()}>
               {(task, i) => (
                 <>
@@ -213,7 +215,7 @@ export default function Queue(props: { params: Record<string, string> }) {
 
   const Inbox = () => (
     <div class="scroll grow col" style={{ "padding-right": "8px", "padding-top": "12px", "padding-bottom": "12px" }}>
-      <Show when={queue()?.inbox.length} fallback={<div class="empty">{t("queue.inbox_empty")}</div>}>
+      <Show when={queue()?.inbox.length} fallback={<div class="empty task-empty"><strong>Nothing saved for later</strong><span>Capture a task and choose Inbox to keep it here.</span><Btn icon="plus" label="Add task" onClick={()=>void call("open_window",{kind:"capture",params:{}})}/></div>}>
         <For each={queue()!.inbox}>{(task) => <TaskCardView task={task} total={queue()!.inbox.length} today={false} />}</For>
       </Show>
     </div>
@@ -277,6 +279,7 @@ export default function Queue(props: { params: Record<string, string> }) {
         </div>
         <Switch>
           <Match when={tab() === "today"}>
+            <Show when={hud()?.task&&hud()?.companion_mode!=="tasks"}><div class="row ongoing-summary"><span class={`activity-dot ${hud()?.focus_running?"running":"idle"}`}/><span class="faint">{hud()?.focus_running?"In progress":"Ready"} · {hud()?.timer}</span></div></Show>
             <Today />
           </Match>
           <Match when={tab() === "inbox"}>
@@ -285,6 +288,8 @@ export default function Queue(props: { params: Record<string, string> }) {
           <Match when={tab() === "done"}>
             <Done />
           </Match>
+          <Match when={tab() === "activity"}><Activity embedded/></Match>
+          <Match when={tab() === "calendar"}><Calendar embedded/></Match>
           <Match when={tab() === "settings"}>
             <Settings />
           </Match>

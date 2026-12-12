@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDateTime, NaiveTime};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::i18n::tr_in;
@@ -19,7 +19,10 @@ pub fn default_settings() -> Vec<(&'static str, &'static str)> {
         ("timebox_minutes", "25"),
         ("chat_detour_seconds", "120"),
         ("entertainment_detour_seconds", "20"),
-        ("chat_keywords", "discord,whatsapp,web.whatsapp,telegram,slack"),
+        (
+            "chat_keywords",
+            "discord,whatsapp,web.whatsapp,telegram,slack",
+        ),
         (
             "entertainment_keywords",
             "youtube,tiktok,instagram,twitter,x.com,reddit,facebook,netflix,twitch,shorts",
@@ -30,7 +33,10 @@ pub fn default_settings() -> Vec<(&'static str, &'static str)> {
         ("bb_monitor_enabled", "1"),
         ("max_active_today", "3"),
         ("language", "en"),
-        ("capture_hotkey", if cfg!(windows) { "Ctrl+Alt+T" } else { "" }),
+        (
+            "capture_hotkey",
+            if cfg!(windows) { "Ctrl+Alt+T" } else { "" },
+        ),
         ("hud_pos", ""),
         ("hud_compact", "0"),
         ("pet_pos", ""),
@@ -48,6 +54,7 @@ pub struct Task {
     pub bucket: String,
     pub position: i64,
     pub due_time: String,
+    pub scheduled_date: String,
     pub last_work_window_id: Option<i64>,
     pub last_work_window_title: String,
     pub created_at: String,
@@ -83,17 +90,15 @@ pub fn extract_thread_id(raw: &str) -> Option<String> {
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect();
-    if id.len() > 4 {
-        Some(id)
-    } else {
-        None
-    }
+    if id.len() > 4 { Some(id) } else { None }
 }
 
 pub fn is_thread_id(raw: &str) -> bool {
     raw.len() > 4
         && raw.starts_with("thr_")
-        && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn now_iso() -> String {
@@ -137,6 +142,7 @@ fn row_to_task(row: &Row) -> Result<Task> {
         bucket: row.get("bucket")?,
         position: row.get("position")?,
         due_time: row.get("due_time")?,
+        scheduled_date: row.get("scheduled_date")?,
         last_work_window_id: row.get("last_work_window_id")?,
         last_work_window_title: row.get("last_work_window_title")?,
         created_at: row.get("created_at")?,
@@ -180,16 +186,41 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        let legacy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')", [], |r|r.get(0))?;
+        let legacy: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
+            [],
+            |r| r.get(0),
+        )?;
         if legacy {
-            let columns = conn.prepare("PRAGMA table_info(tasks)")?.query_map([],|r|r.get::<_,String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            if ["description","done_problem","done_solution","done_action"].iter().any(|column| !columns.iter().any(|existing|existing==column)) {
-                conn.backup(rusqlite::DatabaseName::Main, path.with_extension(format!("before-rust-{}.bak",Local::now().timestamp_millis())),None)?;
+            let columns = conn
+                .prepare("PRAGMA table_info(tasks)")?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if [
+                "description",
+                "done_problem",
+                "done_solution",
+                "done_action",
+            ]
+            .iter()
+            .any(|column| !columns.iter().any(|existing| existing == column))
+            {
+                conn.backup(
+                    rusqlite::DatabaseName::Main,
+                    path.with_extension(format!(
+                        "before-rust-{}.bak",
+                        Local::now().timestamp_millis()
+                    )),
+                    None,
+                )?;
             }
         }
         // Readers (CLI flags) never block the running app and vice versa.
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()));
-        let store = Store { conn, path: path.to_path_buf() };
+        let store = Store {
+            conn,
+            path: path.to_path_buf(),
+        };
         store.init_schema()?;
         Ok(store)
     }
@@ -214,6 +245,7 @@ impl Store {
                 bucket TEXT NOT NULL DEFAULT 'today',
                 position INTEGER NOT NULL DEFAULT 0,
                 due_time TEXT NOT NULL DEFAULT '',
+                scheduled_date TEXT NOT NULL DEFAULT '',
                 last_work_window_id INTEGER,
                 last_work_window_title TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
@@ -258,24 +290,52 @@ impl Store {
             let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
             rows.collect::<Result<_>>()?
         };
-        for col in ["description", "done_problem", "done_solution", "done_action"] {
+        for col in [
+            "description",
+            "done_problem",
+            "done_solution",
+            "done_action",
+            "scheduled_date",
+        ] {
             if !cols.iter().any(|c| c == col) {
-                self.conn
-                    .execute(&format!("ALTER TABLE tasks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"), [])?;
+                self.conn.execute(
+                    &format!("ALTER TABLE tasks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"),
+                    [],
+                )?;
             }
         }
         for (k, v) in default_settings() {
-            self.conn
-                .execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)", params![k, v])?;
+            self.conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+                params![k, v],
+            )?;
         }
         Ok(())
     }
 
     // ------------------------------------------------------------------ settings
 
+    pub fn schedule_task(&self, id: i64, date: &str) -> Result<()> {
+        crate::calendar::set_date(&self.conn, id, date)?;
+        Ok(())
+    }
+    pub fn calendar_tasks(&self, date: &str) -> Result<Vec<Task>> {
+        let mut tasks = vec![];
+        for id in crate::calendar::task_ids(&self.conn, date)? {
+            if let Some(task) = self.get_task(id)? {
+                tasks.push(task);
+            }
+        }
+        Ok(tasks)
+    }
+    pub fn calendar_counts(&self, month: &str) -> Result<std::collections::BTreeMap<String, u32>> {
+        Ok(crate::calendar::month_counts(&self.conn, month)?)
+    }
     pub fn get_setting(&self, key: &str) -> String {
         self.conn
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get::<_, String>(0))
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get::<_, String>(0)
+            })
             .optional()
             .ok()
             .flatten()
@@ -289,11 +349,18 @@ impl Store {
     }
 
     pub fn get_int_setting(&self, key: &str, fallback: i64) -> i64 {
-        self.get_setting(key).trim().parse::<i64>().map(|v| v.max(1)).unwrap_or(fallback)
+        self.get_setting(key)
+            .trim()
+            .parse::<i64>()
+            .map(|v| v.max(1))
+            .unwrap_or(fallback)
     }
 
     pub fn get_bool_setting(&self, key: &str) -> bool {
-        matches!(self.get_setting(key).trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+        matches!(
+            self.get_setting(key).trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
     }
 
     pub fn get_keywords(&self, key: &str) -> Vec<String> {
@@ -314,10 +381,14 @@ impl Store {
     }
 
     pub fn all_settings(&self) -> HashMap<String, String> {
-        let mut out: HashMap<String, String> =
-            default_settings().into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let mut out: HashMap<String, String> = default_settings()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         if let Ok(mut stmt) = self.conn.prepare("SELECT key, value FROM settings") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            if let Ok(rows) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            {
                 for (k, v) in rows.flatten() {
                     out.insert(k, v);
                 }
@@ -357,24 +428,63 @@ impl Store {
         at_top: bool,
         description: &str,
     ) -> Result<Task> {
+        self.add_task_on(
+            title,
+            kind,
+            next_step,
+            bucket,
+            due_time,
+            at_top,
+            description,
+            "",
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_task_on(
+        &self,
+        title: &str,
+        kind: &str,
+        next_step: &str,
+        bucket: &str,
+        due_time: &str,
+        at_top: bool,
+        description: &str,
+        date: &str,
+    ) -> Result<Task> {
+        crate::calendar::validate_date(date)?;
         let clean = title.trim();
         if clean.is_empty() {
-            return Err(rusqlite::Error::InvalidParameterName("Task title cannot be empty".into()));
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Task title cannot be empty".into(),
+            ));
         }
         let kind = if kind == "major" { "major" } else { "support" };
-        let bucket = if bucket == "inbox" { "inbox" } else { "today" };
-        let pos = if at_top { self.min_position(bucket)? } else { self.next_position(bucket)? };
+        let bucket = if !at_top && !date.is_empty() && date > crate::calendar::today().as_str() {
+            "inbox"
+        } else if bucket == "inbox" {
+            "inbox"
+        } else {
+            "today"
+        };
+        let pos = if at_top {
+            self.min_position(bucket)?
+        } else {
+            self.next_position(bucket)?
+        };
         self.conn.execute(
-            "INSERT INTO tasks (title, description, kind, next_step, bucket, position, due_time, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![clean, description.trim(), kind, next_step.trim(), bucket, pos, due_time.trim(), now_iso()],
+            "INSERT INTO tasks (title, description, kind, next_step, bucket, position, due_time, created_at, scheduled_date) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![clean, description.trim(), kind, next_step.trim(), bucket, pos, due_time.trim(), now_iso(),date],
         )?;
         let id = self.conn.last_insert_rowid();
-        self.get_task(id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+        self.get_task(id)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
     pub fn get_task(&self, id: i64) -> Result<Option<Task>> {
-        self.conn.query_row("SELECT * FROM tasks WHERE id = ?1", [id], row_to_task).optional()
+        self.conn
+            .query_row("SELECT * FROM tasks WHERE id = ?1", [id], row_to_task)
+            .optional()
     }
 
     fn query_tasks(&self, sql: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Task>> {
@@ -384,8 +494,15 @@ impl Store {
     }
 
     pub fn list_tasks(&self, bucket: &str) -> Result<Vec<Task>> {
-        let order = if bucket == "done" { "completed_at DESC, id DESC" } else { "position ASC, id ASC" };
-        self.query_tasks(&format!("SELECT * FROM tasks WHERE bucket = ?1 ORDER BY {order}"), &[&bucket])
+        let order = if bucket == "done" {
+            "completed_at DESC, id DESC"
+        } else {
+            "position ASC, id ASC"
+        };
+        self.query_tasks(
+            &format!("SELECT * FROM tasks WHERE bucket = ?1 ORDER BY {order}"),
+            &[&bucket],
+        )
     }
 
     pub fn list_completed_since(&self, since: Option<NaiveDateTime>) -> Result<Vec<Task>> {
@@ -442,14 +559,21 @@ impl Store {
         }
         if !fields.is_empty() {
             let sql = format!("UPDATE tasks SET {} WHERE id = ?", fields.join(", "));
-            let mut args: Vec<&dyn rusqlite::ToSql> = values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+            let mut args: Vec<&dyn rusqlite::ToSql> =
+                values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
             args.push(&id);
             self.conn.execute(&sql, args.as_slice())?;
         }
         self.get_task(id)
     }
 
-    pub fn update_done_notes(&self, id: i64, problem: &str, solution: &str, action: &str) -> Result<Option<Task>> {
+    pub fn update_done_notes(
+        &self,
+        id: i64,
+        problem: &str,
+        solution: &str,
+        action: &str,
+    ) -> Result<Option<Task>> {
         self.conn.execute(
             "UPDATE tasks SET done_problem = ?1, done_solution = ?2, done_action = ?3 WHERE id = ?4",
             params![problem.trim(), solution.trim(), action.trim(), id],
@@ -470,7 +594,11 @@ impl Store {
         if bucket != "today" && bucket != "inbox" {
             return Ok(());
         }
-        let pos = if at_top { self.min_position(bucket)? } else { self.next_position(bucket)? };
+        let pos = if at_top {
+            self.min_position(bucket)?
+        } else {
+            self.next_position(bucket)?
+        };
         self.conn.execute(
             "UPDATE tasks SET bucket = ?1, position = ?2, completed_at = NULL WHERE id = ?3",
             params![bucket, pos, id],
@@ -488,17 +616,33 @@ impl Store {
     }
 
     fn write_positions(&self, tasks: &[Task]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        for (i, t) in tasks.iter().enumerate() {
-            tx.execute("UPDATE tasks SET position = ?1 WHERE id = ?2", params![(i as i64 + 1) * 10, t.id])?;
+        let transaction = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        for (index, task) in tasks.iter().enumerate() {
+            self.conn.execute(
+                "UPDATE tasks SET position=?1 WHERE id=?2",
+                params![(index as i64 + 1) * 10, task.id],
+            )?;
         }
-        tx.commit()
+        if let Some(transaction) = transaction {
+            transaction.commit()?;
+        }
+        Ok(())
     }
 
     pub fn move_position(&self, id: i64, direction: i64) -> Result<()> {
         let mut tasks = self.list_tasks("today")?;
-        let Some(idx) = tasks.iter().position(|t| t.id == id) else { return Ok(()) };
-        let target = if direction < 0 { idx as i64 - 1 } else { idx as i64 + 1 };
+        let Some(idx) = tasks.iter().position(|t| t.id == id) else {
+            return Ok(());
+        };
+        let target = if direction < 0 {
+            idx as i64 - 1
+        } else {
+            idx as i64 + 1
+        };
         if target < 0 || target as usize >= tasks.len() {
             return Ok(());
         }
@@ -540,7 +684,11 @@ impl Store {
             let key = |t: &Task| {
                 (
                     if t.due_time.is_empty() { 1 } else { 0 },
-                    if t.due_time.is_empty() { "99:99".to_string() } else { t.due_time.clone() },
+                    if t.due_time.is_empty() {
+                        "99:99".to_string()
+                    } else {
+                        t.due_time.clone()
+                    },
                     if t.kind == "support" { 0 } else { 1 },
                     t.position,
                 )
@@ -561,9 +709,24 @@ impl Store {
         due_time: &str,
         description: &str,
     ) -> Result<(Task, Option<Task>)> {
+        self.interrupt_with_new_task_on(title, kind, next_step, due_time, description, "")
+    }
+    pub fn interrupt_with_new_task_on(
+        &self,
+        title: &str,
+        kind: &str,
+        next_step: &str,
+        due_time: &str,
+        description: &str,
+        date: &str,
+    ) -> Result<(Task, Option<Task>)> {
+        crate::calendar::validate_date(date)?;
+        let transaction = self.conn.unchecked_transaction()?;
         let previous = self.get_active_task()?;
         if title.trim().is_empty() {
-            return Err(rusqlite::Error::InvalidParameterName("Task title cannot be empty".into()));
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Task title cannot be empty".into(),
+            ));
         }
         if let Some(prev) = &previous {
             self.conn.execute(
@@ -571,14 +734,25 @@ impl Store {
                 params![prev.id, now_iso()],
             )?;
         }
-        let new_task = self.add_task(title, kind, next_step, "today", due_time, true, description)?;
+        let new_task = self.add_task_on(
+            title,
+            kind,
+            next_step,
+            "today",
+            due_time,
+            true,
+            description,
+            date,
+        )?;
         self.write_positions(&self.list_tasks("today")?)?;
         let fresh = self.get_task(new_task.id)?.unwrap_or(new_task);
+        transaction.commit()?;
         Ok((fresh, previous))
     }
 
     pub fn interrupt_stack_depth(&self) -> Result<i64> {
-        self.conn.query_row("SELECT COUNT(*) FROM interrupt_stack", [], |r| r.get(0))
+        self.conn
+            .query_row("SELECT COUNT(*) FROM interrupt_stack", [], |r| r.get(0))
     }
 
     /// Mark a task done; if an interrupted task is on the stack, restore it to #1.
@@ -586,22 +760,33 @@ impl Store {
         if self.get_task(id)?.is_none() {
             return Ok((None, None));
         }
+        let was_active = self.get_active_task()?.is_some_and(|task| task.id == id);
+        let transaction = self.conn.unchecked_transaction()?;
         self.conn.execute(
             "UPDATE tasks SET bucket = 'done', completed_at = ?1 WHERE id = ?2",
             params![now_iso(), id],
         )?;
-        self.conn.execute("DELETE FROM interrupt_stack WHERE task_id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM interrupt_stack WHERE task_id = ?1", [id])?;
 
+        if !was_active {
+            let done = self.get_task(id)?;
+            transaction.commit()?;
+            return Ok((done, None));
+        }
         let mut resumed = None;
         loop {
             let top: Option<(i64, i64)> = self
                 .conn
-                .query_row("SELECT id, task_id FROM interrupt_stack ORDER BY id DESC LIMIT 1", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                .query_row(
+                    "SELECT id, task_id FROM interrupt_stack ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
                 .optional()?;
             let Some((row_id, task_id)) = top else { break };
-            self.conn.execute("DELETE FROM interrupt_stack WHERE id = ?1", [row_id])?;
+            self.conn
+                .execute("DELETE FROM interrupt_stack WHERE id = ?1", [row_id])?;
             if let Some(candidate) = self.get_task(task_id)? {
                 if candidate.bucket != "done" {
                     self.bring_to_top(candidate.id)?;
@@ -610,7 +795,9 @@ impl Store {
                 }
             }
         }
-        Ok((self.get_task(id)?, resumed))
+        let done = self.get_task(id)?;
+        transaction.commit()?;
+        Ok((done, resumed))
     }
 
     // ------------------------------------------------------------------ subtasks
@@ -618,14 +805,17 @@ impl Store {
     pub fn add_subtask(&self, task_id: i64, title: &str) -> Result<Subtask> {
         let clean = title.trim();
         if clean.is_empty() {
-            return Err(rusqlite::Error::InvalidParameterName("Subtask title cannot be empty".into()));
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Subtask title cannot be empty".into(),
+            ));
         }
         self.conn.execute(
             "INSERT INTO subtasks (task_id, title, is_done, created_at) VALUES (?1, ?2, 0, ?3)",
             params![task_id, clean, now_iso()],
         )?;
         let id = self.conn.last_insert_rowid();
-        self.conn.query_row("SELECT * FROM subtasks WHERE id = ?1", [id], row_to_subtask)
+        self.conn
+            .query_row("SELECT * FROM subtasks WHERE id = ?1", [id], row_to_subtask)
     }
 
     pub fn list_subtasks(&self, task_id: i64) -> Result<Vec<Subtask>> {
@@ -650,19 +840,33 @@ impl Store {
             "UPDATE subtasks SET is_done = ?1, completed_at = ?2 WHERE id = ?3",
             params![done as i64, done_at, id],
         )?;
-        self.conn.query_row("SELECT * FROM subtasks WHERE id = ?1", [id], row_to_subtask).optional()
+        self.conn
+            .query_row("SELECT * FROM subtasks WHERE id = ?1", [id], row_to_subtask)
+            .optional()
     }
 
     pub fn delete_subtask(&self, id: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM subtasks WHERE id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM subtasks WHERE id = ?1", [id])?;
         Ok(())
     }
 
     // ------------------------------------------------------------------ linked BB threads
 
-    pub fn link_thread(&self, task_id: i64, raw_ref: &str, thread_title: &str) -> Result<Option<TaskThreadLink>> {
-        let Some(tid) = extract_thread_id(raw_ref) else { return Ok(None) };
-        let title = if thread_title.trim().is_empty() { tid.clone() } else { thread_title.trim().to_string() };
+    pub fn link_thread(
+        &self,
+        task_id: i64,
+        raw_ref: &str,
+        thread_title: &str,
+    ) -> Result<Option<TaskThreadLink>> {
+        let Some(tid) = extract_thread_id(raw_ref) else {
+            return Ok(None);
+        };
+        let title = if thread_title.trim().is_empty() {
+            tid.clone()
+        } else {
+            thread_title.trim().to_string()
+        };
         self.conn.execute(
             "INSERT INTO task_threads (task_id, thread_id, thread_title, created_at) VALUES (?1, ?2, ?3, ?4) \
              ON CONFLICT(task_id, thread_id) DO UPDATE SET thread_title = CASE \
@@ -688,7 +892,9 @@ impl Store {
     }
 
     pub fn list_task_threads(&self, task_id: i64) -> Result<Vec<TaskThreadLink>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM task_threads WHERE task_id = ?1 ORDER BY id ASC")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM task_threads WHERE task_id = ?1 ORDER BY id ASC")?;
         let rows = stmt.query_map([task_id], row_to_link)?;
         rows.collect()
     }
@@ -732,14 +938,26 @@ impl Store {
     // ------------------------------------------------------------------ markdown export
 
     /// Completed tasks as Markdown. `scope` is "today" | "week" | "all"; `lang` None = active.
-    pub fn format_completed_markdown(&self, scope: &str, now: NaiveDateTime, lang: Option<&str>) -> Result<String> {
+    pub fn format_completed_markdown(
+        &self,
+        scope: &str,
+        now: NaiveDateTime,
+        lang: Option<&str>,
+    ) -> Result<String> {
         let (since, heading) = match scope {
             "today" => (
                 Some(start_of_today(now)),
-                tr_in("md.heading_today", lang, &[("date", &now.format("%Y-%m-%d").to_string())]),
+                tr_in(
+                    "md.heading_today",
+                    lang,
+                    &[("date", &now.format("%Y-%m-%d").to_string())],
+                ),
             ),
             "all" => (None, tr_in("md.heading_all", lang, &[])),
-            _ => (Some(start_of_week(now)), tr_in("md.heading_week", lang, &[("week", &iso_week_label(now))])),
+            _ => (
+                Some(start_of_week(now)),
+                tr_in("md.heading_week", lang, &[("week", &iso_week_label(now))]),
+            ),
         };
         let tasks = self.list_completed_since(since)?;
         if tasks.is_empty() {
@@ -763,15 +981,37 @@ impl Store {
         }
 
         let n = tasks.len().to_string();
-        let mut lines = vec![heading, format!("\n{}\n", tr_in("md.total", lang, &[("n", &n)]))];
+        let mut lines = vec![
+            heading,
+            format!("\n{}\n", tr_in("md.total", lang, &[("n", &n)])),
+        ];
         for day in order {
             let items = &grouped[&day];
             lines.push(format!("## {day} ({})", items.len()));
             for t in items {
-                let hhmm: String = t.completed_at.as_deref().unwrap_or("").chars().skip(11).take(5).collect();
-                let tag = if t.kind == "major" { "Major" } else { "Support" };
-                let note = if t.next_step.is_empty() { String::new() } else { format!(" — _{}_", t.next_step) };
-                let time_part = if hhmm.is_empty() { String::new() } else { format!(" `{hhmm}`") };
+                let hhmm: String = t
+                    .completed_at
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .skip(11)
+                    .take(5)
+                    .collect();
+                let tag = if t.kind == "major" {
+                    "Major"
+                } else {
+                    "Support"
+                };
+                let note = if t.next_step.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — _{}_", t.next_step)
+                };
+                let time_part = if hhmm.is_empty() {
+                    String::new()
+                } else {
+                    format!(" `{hhmm}`")
+                };
                 lines.push(format!("- [x] **[{tag}]** {}{note}{time_part}", t.title));
                 for (key, value) in [
                     ("md.description", &t.description),
@@ -780,17 +1020,31 @@ impl Store {
                     ("notes.action", &t.done_action),
                 ] {
                     if !value.is_empty() {
-                        lines.push(format!("  - {}: {}", tr_in(key, lang, &[]), one_line(value)));
+                        lines.push(format!(
+                            "  - {}: {}",
+                            tr_in(key, lang, &[]),
+                            one_line(value)
+                        ));
                     }
                 }
                 let links = self.list_task_threads(t.id)?;
                 if !links.is_empty() {
-                    let refs: Vec<String> =
-                        links.iter().map(|l| format!("{} (`{}`)", l.thread_title, l.thread_id)).collect();
-                    lines.push(format!("  - {}: {}", tr_in("md.threads", lang, &[]), refs.join(", ")));
+                    let refs: Vec<String> = links
+                        .iter()
+                        .map(|l| format!("{} (`{}`)", l.thread_title, l.thread_id))
+                        .collect();
+                    lines.push(format!(
+                        "  - {}: {}",
+                        tr_in("md.threads", lang, &[]),
+                        refs.join(", ")
+                    ));
                 }
                 for st in self.list_subtasks(t.id)? {
-                    lines.push(format!("  - [{}] {}", if st.is_done { "x" } else { " " }, st.title));
+                    lines.push(format!(
+                        "  - [{}] {}",
+                        if st.is_done { "x" } else { " " },
+                        st.title
+                    ));
                 }
             }
             lines.push(String::new());
@@ -822,21 +1076,59 @@ mod tests {
     #[test]
     fn queue_order_and_quick_wins_sort() {
         let (_d, s) = store();
-        let m1 = s.add_task("Update plugin advanced", "major", "Cek hook", "today", "", false, "").unwrap();
+        let m1 = s
+            .add_task(
+                "Update plugin advanced",
+                "major",
+                "Cek hook",
+                "today",
+                "",
+                false,
+                "",
+            )
+            .unwrap();
         let s1 = add(&s, "Balas tiket SSL", "support");
-        let d1 = s.add_task("Health check server A", "major", "", "today", "14:00", false, "").unwrap();
+        let d1 = s
+            .add_task(
+                "Health check server A",
+                "major",
+                "",
+                "today",
+                "14:00",
+                false,
+                "",
+            )
+            .unwrap();
         assert_eq!(s.get_active_task().unwrap().unwrap().id, m1.id);
         s.sort_quick_wins_first().unwrap();
-        let ids: Vec<i64> = s.list_tasks("today").unwrap().iter().map(|t| t.id).collect();
+        let ids: Vec<i64> = s
+            .list_tasks("today")
+            .unwrap()
+            .iter()
+            .map(|t| t.id)
+            .collect();
         assert_eq!(ids, vec![d1.id, s1.id, m1.id]);
     }
 
     #[test]
     fn sela_context_stack_restores_previous_task() {
         let (_d, s) = store();
-        let major = s.add_task("Payment plugin", "major", "Debug callback", "today", "", false, "").unwrap();
-        s.set_task_work_window(major.id, 0x12345, "VS Code — payment").unwrap();
-        let (urgent, prev) = s.interrupt_with_new_task("Support urgent OJS down", "support", "", "", "").unwrap();
+        let major = s
+            .add_task(
+                "Payment plugin",
+                "major",
+                "Debug callback",
+                "today",
+                "",
+                false,
+                "",
+            )
+            .unwrap();
+        s.set_task_work_window(major.id, 0x12345, "VS Code — payment")
+            .unwrap();
+        let (urgent, prev) = s
+            .interrupt_with_new_task("Support urgent OJS down", "support", "", "", "")
+            .unwrap();
         assert_eq!(prev.unwrap().id, major.id);
         assert_eq!(s.get_active_task().unwrap().unwrap().id, urgent.id);
         assert_eq!(s.interrupt_stack_depth().unwrap(), 1);
@@ -855,19 +1147,37 @@ mod tests {
         let (_d, s) = store();
         let t1 = add(&s, "Task 1", "major");
         let t2 = add(&s, "Task 2", "support");
-        let nxt = s.rotate_active_down("Sampai migration tabel X").unwrap().unwrap();
+        let nxt = s
+            .rotate_active_down("Sampai migration tabel X")
+            .unwrap()
+            .unwrap();
         assert_eq!(nxt.id, t2.id);
-        assert_eq!(s.get_task(t1.id).unwrap().unwrap().next_step, "Sampai migration tabel X");
+        assert_eq!(
+            s.get_task(t1.id).unwrap().unwrap().next_step,
+            "Sampai migration tabel X"
+        );
     }
 
     #[test]
     fn weekly_markdown_report() {
         let (_d, s) = store();
         let t1 = add(&s, "Push health monitoring ke staging", "support");
-        let t2 = s.add_task("Update plugin advanced", "major", "Rilis v2.1", "today", "", false, "").unwrap();
+        let t2 = s
+            .add_task(
+                "Update plugin advanced",
+                "major",
+                "Rilis v2.1",
+                "today",
+                "",
+                false,
+                "",
+            )
+            .unwrap();
         s.complete_task(t1.id).unwrap();
         s.complete_task(t2.id).unwrap();
-        let md = s.format_completed_markdown("week", local_now(), Some("id")).unwrap();
+        let md = s
+            .format_completed_markdown("week", local_now(), Some("id"))
+            .unwrap();
         assert!(md.contains("Total selesai: **2 task**"), "{md}");
         assert!(md.contains("Push health monitoring ke staging"));
         assert!(md.contains("Rilis v2.1"));
@@ -877,27 +1187,57 @@ mod tests {
     fn thread_links_and_title_resolution() {
         let (_d, s) = store();
         let task = add(&s, "Health Monitoring update", "major");
-        assert!(s.link_thread(task.id, "@thread:thr_aaa111", "Health Monitoring v1").unwrap().is_some());
-        assert!(s
-            .link_thread(task.id, "https://example.getbb.app/threads/thr_bbb222", "Health Monitoring v2")
+        assert!(
+            s.link_thread(task.id, "@thread:thr_aaa111", "Health Monitoring v1")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            s.link_thread(
+                task.id,
+                "https://example.getbb.app/threads/thr_bbb222",
+                "Health Monitoring v2"
+            )
             .unwrap()
-            .is_some());
-        assert!(s.link_thread(task.id, "not a thread", "").unwrap().is_none());
-        let ids: Vec<String> = s.list_task_threads(task.id).unwrap().into_iter().map(|l| l.thread_id).collect();
+            .is_some()
+        );
+        assert!(
+            s.link_thread(task.id, "not a thread", "")
+                .unwrap()
+                .is_none()
+        );
+        let ids: Vec<String> = s
+            .list_task_threads(task.id)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.thread_id)
+            .collect();
         assert_eq!(ids, vec!["thr_aaa111", "thr_bbb222"]);
-        assert_eq!(s.find_task_for_thread("thr_bbb222").unwrap().unwrap().id, task.id);
+        assert_eq!(
+            s.find_task_for_thread("thr_bbb222").unwrap().unwrap().id,
+            task.id
+        );
 
         s.complete_task(task.id).unwrap();
-        let md = s.format_completed_markdown("week", local_now(), Some("id")).unwrap();
+        let md = s
+            .format_completed_markdown("week", local_now(), Some("id"))
+            .unwrap();
         assert!(md.contains("thr_aaa111") && md.contains("thr_bbb222"));
 
         s.unlink_thread(task.id, "thr_aaa111").unwrap();
         assert_eq!(s.list_task_threads(task.id).unwrap().len(), 1);
 
         s.link_thread(task.id, "thr_tgg834ynpy", "").unwrap();
-        assert!(s.list_unresolved_thread_ids().unwrap().contains(&"thr_tgg834ynpy".to_string()));
+        assert!(
+            s.list_unresolved_thread_ids()
+                .unwrap()
+                .contains(&"thr_tgg834ynpy".to_string())
+        );
         let mut map = HashMap::new();
-        map.insert("thr_tgg834ynpy".to_string(), "Dokumentasi API Bangau Mail".to_string());
+        map.insert(
+            "thr_tgg834ynpy".to_string(),
+            "Dokumentasi API Bangau Mail".to_string(),
+        );
         assert_eq!(s.update_thread_titles(&map).unwrap(), 1);
         assert!(s.list_unresolved_thread_ids().unwrap().is_empty());
     }
@@ -922,7 +1262,9 @@ mod tests {
         assert_eq!(s.list_subtasks(task.id).unwrap().len(), 2);
         assert!(s.toggle_subtask(s1.id).unwrap().unwrap().is_done);
         s.complete_task(task.id).unwrap();
-        let md = s.format_completed_markdown("week", local_now(), Some("id")).unwrap();
+        let md = s
+            .format_completed_markdown("week", local_now(), Some("id"))
+            .unwrap();
         assert!(md.contains("- [x] Cek z-index modal"));
         assert!(md.contains("- [ ] Tes di tema Noble"));
         s.delete_subtask(s2.id).unwrap();
@@ -932,13 +1274,29 @@ mod tests {
     #[test]
     fn description_and_done_notes_export() {
         let (_d, s) = store();
-        let t = s.add_task("Kendala OTP", "major", "", "today", "", false, "Kena spam OTP").unwrap();
+        let t = s
+            .add_task(
+                "Kendala OTP",
+                "major",
+                "",
+                "today",
+                "",
+                false,
+                "Kena spam OTP",
+            )
+            .unwrap();
         assert_eq!(t.description, "Kena spam OTP");
-        let u = s.update_task(t.id, None, None, None, None, Some("Sudah cek rate limit")).unwrap().unwrap();
+        let u = s
+            .update_task(t.id, None, None, None, None, Some("Sudah cek rate limit"))
+            .unwrap()
+            .unwrap();
         assert_eq!(u.description, "Sudah cek rate limit");
         s.complete_task(t.id).unwrap();
-        s.update_done_notes(t.id, "Cache corrupt", "Atomic rename", "Patch plugin").unwrap();
-        let md = s.format_completed_markdown("week", local_now(), Some("id")).unwrap();
+        s.update_done_notes(t.id, "Cache corrupt", "Atomic rename", "Patch plugin")
+            .unwrap();
+        let md = s
+            .format_completed_markdown("week", local_now(), Some("id"))
+            .unwrap();
         assert!(md.contains("Deskripsi: Sudah cek rate limit"));
         assert!(md.contains("Permasalahan: Cache corrupt"));
         assert!(md.contains("Solusi: Atomic rename"));
@@ -972,15 +1330,55 @@ mod tests {
             .unwrap();
         }
         let s = Store::open(&path).unwrap();
+        let backup = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .unwrap();
+        let legacy = Connection::open(&backup).unwrap();
+        let columns = legacy
+            .prepare("PRAGMA table_info(tasks)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(!columns.iter().any(|column| column == "scheduled_date"));
         let t = s.get_active_task().unwrap().unwrap();
         assert_eq!(t.title, "Legacy task");
         assert_eq!(t.description, "");
     }
 
     #[test]
+    fn background_completion_preserves_the_interruption_stack() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("tasks.db")).unwrap();
+        let original = store
+            .add_task("Main", "major", "", "today", "", false, "")
+            .unwrap();
+        let background = store
+            .add_task("Background", "support", "", "today", "", false, "")
+            .unwrap();
+        let (urgent, _) = store
+            .interrupt_with_new_task("Urgent", "support", "", "", "")
+            .unwrap();
+        store.complete_task(background.id).unwrap();
+        assert_eq!(store.get_active_task().unwrap().unwrap().id, urgent.id);
+        assert_eq!(store.interrupt_stack_depth().unwrap(), 1);
+        let (_, resumed) = store.complete_task(urgent.id).unwrap();
+        assert_eq!(resumed.unwrap().id, original.id);
+    }
+    #[test]
     fn extracts_thread_ids() {
-        assert_eq!(extract_thread_id("@thread:thr_abc123").as_deref(), Some("thr_abc123"));
-        assert_eq!(extract_thread_id("https://x.getbb.app/t/thr_a-b_c?x=1").as_deref(), Some("thr_a-b_c"));
+        assert_eq!(
+            extract_thread_id("@thread:thr_abc123").as_deref(),
+            Some("thr_abc123")
+        );
+        assert_eq!(
+            extract_thread_id("https://x.getbb.app/t/thr_a-b_c?x=1").as_deref(),
+            Some("thr_a-b_c")
+        );
         assert_eq!(extract_thread_id("nothing"), None);
         assert!(is_thread_id("thr_abc"));
         assert!(!is_thread_id("thr_a b"));

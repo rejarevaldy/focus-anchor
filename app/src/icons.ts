@@ -1,5 +1,7 @@
 // 24x24 stroke icons in the style of Lucide (ISC licence), shared with the Qt UI.
 export const ICONS: Record<string, string> = {
+  "bell": '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
+  "chevron-up": '<path d="m6 15 6-6 6 6"/>',
   "play": "<polygon points=\"6 3 20 12 6 21 6 3\"/>",
   "pause": "<rect x=\"14\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/><rect x=\"6\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/>",
   "check": "<path d=\"M20 6 9 17l-5-5\"/>",

@@ -1,291 +1,65 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
-import { call, on, popupMenu, win, type PetCard } from "../api";
-import { t } from "../i18n";
-import { Btn } from "../ui";
-
-// Codex atlas: 8 columns; v1 = 9 rows, v2 = 11 rows. Row per animation state.
-const COLS = 8;
-const STATE_ROW: Record<string, number> = {
-  idle: 0, "running-right": 1, "running-left": 2, waving: 3, jumping: 4, failed: 5, waiting: 6, running: 7, review: 8,
-};
-const TARGET_H = 112;
-const CARD_W = 268;
-const KIND_COLOR: Record<string, string> = {
-  running: "var(--accent)",
-  done: "var(--done)",
-  error: "var(--danger)",
-  info: "var(--faint)",
-};
-
-type Sheet = { img: ImageBitmap; cellW: number; cellH: number; frames: Record<string, number[]>; w: number; h: number };
-type PetInfo = { state: string; running: PetCard[]; pet: { id: string; name: string; version: number } | null; pets: { id: string; name: string; current: boolean }[] };
-
-async function loadSheet(id: string, version: number): Promise<Sheet> {
-  const bytes = await call<ArrayBuffer | number[]>("pet_sheet", { id });
-  const buf = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer;
-  const img = await createImageBitmap(new Blob([buf]));
-  const rows = version === 2 || img.height >= img.width * 1.35 ? 11 : 9;
-  const cellW = Math.floor(img.width / COLS);
-  const cellH = Math.floor(img.height / rows);
-  // Keep only cells that actually contain pixels (rows are padded with empty cells).
-  const probe = new OffscreenCanvas(cellW, cellH).getContext("2d", { willReadFrequently: true })!;
-  const frames: Record<string, number[]> = {};
-  for (const [state, row] of Object.entries(STATE_ROW)) {
-    if (row >= rows) continue;
-    const cols: number[] = [];
-    for (let c = 0; c < COLS; c++) {
-      probe.clearRect(0, 0, cellW, cellH);
-      probe.drawImage(img, c * cellW, row * cellH, cellW, cellH, 0, 0, cellW, cellH);
-      const data = probe.getImageData(0, 0, cellW, cellH).data;
-      let visible = 0;
-      for (let i = 3; i < data.length && visible < 6; i += 4) if (data[i] > 24) visible++;
-      if (visible >= 6) cols.push(c);
-    }
-    if (cols.length) frames[state] = cols;
-  }
-  const scale = TARGET_H / cellH;
-  return { img, cellW, cellH, frames, w: Math.round(cellW * scale), h: TARGET_H };
-}
-
-export default function Pet() {
-  const [info, setInfo] = createSignal<PetInfo | null>(null);
-  const [sheet, setSheet] = createSignal<Sheet | null>(null);
-  const [base, setBase] = createSignal("idle");
-  const [override, setOverride] = createSignal<{ state: string; until: number } | null>(null);
-  const [running, setRunning] = createSignal<PetCard[]>([]);
-  const [notices, setNotices] = createSignal<PetCard[]>([]);
-  const [hover, setHover] = createSignal(false);
-  const [pinned, setPinned] = createSignal(false);
-  let root: HTMLDivElement | undefined;
-  let canvas: HTMLCanvasElement | undefined;
-  let frame = 0;
-  let collapse: number | undefined;
-
-  const load = async () => {
-    const data = await call<PetInfo>("pet_init");
-    setInfo(data);
-    setBase(data.state);
-    setRunning(data.running);
-    setSheet(data.pet ? await loadSheet(data.pet.id, data.pet.version) : null);
-    frame = 0;
-  };
-
-  const activeState = () => {
-    const o = override();
-    return o && Date.now() < o.until ? o.state : base();
-  };
-  const react = (state: string, seconds: number) => {
-    if (state in STATE_ROW) {
-      setOverride({ state, until: Date.now() + seconds * 1000 });
-      frame = 0;
-    }
-  };
-  const pushNotice = (card: PetCard, bubbleSeconds = 0) => {
-    setNotices([card, ...notices().filter((c) => c.key !== card.key)].slice(0, 4));
-    if (bubbleSeconds > 0) setTimeout(() => dismiss(card.key), bubbleSeconds * 1000);
-  };
-  const dismiss = (key: string) => setNotices(notices().filter((c) => c.key !== key));
-  const cards = () => [...running(), ...notices()].slice(0, 6);
-  const expanded = () => pinned() || hover() || cards().length <= 1;
-
-  const draw = () => {
-    const s = sheet();
-    if (!s || !canvas) return;
-    const state = activeState() in s.frames ? activeState() : "idle";
-    const cols = s.frames[state] ?? [];
-    if (!cols.length) return;
-    const ctx = canvas.getContext("2d")!;
-    const col = cols[frame % cols.length];
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(s.img, col * s.cellW, STATE_ROW[state] * s.cellH, s.cellW, s.cellH, 0, 0, canvas.width, canvas.height);
-    frame = (frame + 1) % cols.length;
-  };
-
-  onMount(async () => {
-    await load();
-    void on<Record<string, unknown>>("fa://pet", (e) => {
-      switch (e.type) {
-        case "state":
-          setBase(String(e.state));
-          frame = 0;
-          break;
-        case "running":
-          setRunning(e.items as PetCard[]);
-          break;
-        case "notice":
-          pushNotice(e.item as PetCard);
-          if (e.reaction) react(String(e.reaction), Number(e.seconds ?? 5));
-          break;
-        case "reaction": {
-          react(String(e.state), Number(e.duration ?? 4));
-          if (e.message) {
-            const style = String(e.style ?? "info");
-            pushNotice(
-              {
-                key: `react:${Date.now()}`,
-                kind: (style === "done" || style === "error" ? style : "info") as PetCard["kind"],
-                title: String(e.message),
-                subtitle: "",
-                dismissible: true,
-                opens_bb: false,
-                thread_id: null,
-              },
-              Number(e.bubble ?? 6),
-            );
-          }
-          break;
-        }
-        case "reload":
-          void load();
-          break;
-      }
-    });
-    const timer = setInterval(draw, 160);
-    onCleanup(() => clearInterval(timer));
-    await fit();
-    await win.show(false);
-  });
-
-  // Grow upwards from the bottom edge so the deck never runs off the screen.
-  const fit = async () => {
-    if (!root) return;
-    const r = root.getBoundingClientRect();
-    await win.sizeFromBottom(r.width, r.height);
-    await win.keepOnScreen();
-  };
-  onMount(() => {
-    const ro = new ResizeObserver(() => void fit());
-    if (root) ro.observe(root);
-    onCleanup(() => ro.disconnect());
-  });
-
-  // Sprite: click toggles the deck, drag moves, right-click opens the menu.
-  let press: { x: number; y: number } | null = null;
-  const onDown = (e: PointerEvent) => {
-    if (e.button === 0) press = { x: e.screenX, y: e.screenY };
-  };
-  const onMove = (e: PointerEvent) => {
-    if (press && e.buttons & 1 && Math.abs(e.screenX - press.x) + Math.abs(e.screenY - press.y) >= 4) {
-      press = null;
-      void win.drag();
-    }
-  };
-  const onUp = () => {
-    if (press) setPinned(!pinned());
-    press = null;
-  };
-  const menu = async (e: MouseEvent) => {
-    e.preventDefault();
-    const pets = (await call<PetInfo>("pet_init")).pets;
-    await popupMenu([
-      { text: t("pet.menu_open_bb"), action: () => void call("open_bb", { thread_id: null }) },
-      { text: t("pet.menu_reset"), action: () => void call("pet_reset_position") },
-      "-",
-      ...pets.map((p) => ({
-        text: p.name,
-        checked: p.current,
-        action: () => {
-          void call("select_pet", { id: p.id }).then(() => react("waving", 3));
-          pushNotice({ key: `hello:${p.id}`, kind: "info", title: t("pet.hello", { name: p.name }), subtitle: "", dismissible: true, opens_bb: false, thread_id: null }, 4);
-        },
-      })),
-      "-",
-      { text: t("pet.menu_hide"), action: () => void call("pet_hide") },
-    ]);
-  };
-
-  const clickCard = (card: PetCard, extra: number) => {
-    if (extra > 0 && !expanded()) return setPinned(true);
-    if (card.opens_bb) void call("open_bb", { thread_id: card.thread_id });
-    if (card.dismissible) dismiss(card.key);
-  };
-
-  const Card = (p: { card: PetCard; extra: number }) => (
-    <div
-      class="card"
-      style={{ width: `${CARD_W}px`, padding: "8px 8px 8px 12px", "flex-direction": "row", "align-items": "flex-start", gap: "8px", cursor: "pointer" }}
-      onClick={() => clickCard(p.card, p.extra)}
-      title={p.card.title}
-    >
-      <span style={{ width: "8px", height: "8px", "border-radius": "4px", background: KIND_COLOR[p.card.kind], "margin-top": "6px", flex: "none" }} />
-      <div class="col grow" style={{ gap: "0" }}>
-        <span class="task-title ellipsis" style={{ "font-size": "13px" }}>{p.card.title.split(/\s+/).join(" ")}</span>
-        <Show when={p.card.subtitle}>
-          <span class="faint ellipsis">{p.card.subtitle}</span>
-        </Show>
-      </div>
-      <Show
-        when={p.extra > 0}
-        fallback={
-          <Show when={p.card.dismissible}>
-            <Btn
-              variant="icon"
-              icon="x"
-              onClick={(e) => {
-                e.stopPropagation();
-                dismiss(p.card.key);
-              }}
-            />
-          </Show>
-        }
-      >
-        <span class="faint mono" style={{ "align-self": "center" }}>+{p.extra}</span>
-      </Show>
-    </div>
-  );
-
-  return (
-    <div
-      ref={root}
-      style={{ display: "inline-flex", "flex-direction": "column", "align-items": "flex-end", gap: "8px", padding: "4px", "min-width": `${CARD_W + 8}px` }}
-      onMouseEnter={() => {
-        clearTimeout(collapse);
-        setHover(true);
-      }}
-      onMouseLeave={() => {
-        collapse = window.setTimeout(() => setHover(false), 400);
-      }}
-    >
-      <Show when={sheet()}>
-        <canvas
-          ref={canvas}
-          width={sheet()!.w}
-          height={sheet()!.h}
-          style={{ cursor: "grab", width: `${sheet()!.w}px`, height: `${sheet()!.h}px` }}
-          title={t("pet.tooltip", { name: info()?.pet?.name ?? "" })}
-          onPointerDown={onDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onContextMenu={(e) => void menu(e)}
-        />
-      </Show>
-      <Show when={cards().length}>
-        <Show
-          when={expanded()}
-          fallback={
-            <div class="col" style={{ gap: "0", "align-items": "center" }}>
-              <Card card={cards()[0]} extra={cards().length - 1} />
-              <For each={[1, 2].filter((d) => d < cards().length)}>
-                {(depth) => (
-                  <div
-                    style={{
-                      width: `${CARD_W - 24 * depth}px`,
-                      height: "4px",
-                      background: "var(--surface)",
-                      border: "1px solid var(--border-strong)",
-                      "border-top": "none",
-                      "border-radius": "0 0 6px 6px",
-                    }}
-                  />
-                )}
-              </For>
-            </div>
-          }
-        >
-          <For each={cards()}>{(c) => <Card card={c} extra={0} />}</For>
-        </Show>
-      </Show>
-    </div>
-  );
+import { Show,createSignal,onCleanup,onMount } from "solid-js";
+import { call,on,popupMenu,win,type HudView } from "../api";
+import { Btn,Icon } from "../ui";
+import { type PetInfo,type Session,type Sheet,loadSheet,drawFrame } from "../companion";
+import { ThreadRows } from "./Activity";
+export default function Pet(){
+ const [info,setInfo]=createSignal<PetInfo|null>(null),[sheet,setSheet]=createSignal<Sheet|null>(null),[hud,setHud]=createSignal<HudView|null>(null),[sessions,setSessions]=createSignal<Session[]>([]),[expanded,setExpanded]=createSignal(false),[error,setError]=createSignal("");
+ let root:HTMLDivElement|undefined,canvas:HTMLCanvasElement|undefined,frame=0,request=0,disposed=false,lastState="",lastSheet:Sheet|null=null;
+ const stops:(()=>void)[]=[];
+ const open=(kind:string,params:Record<string,string>={})=>call("open_window",{kind,params});
+ const active=()=>sessions().filter(s=>s.status==="running"||s.status==="waiting").length;
+ const load=async()=>{
+  const ticket=++request;
+  try{
+   const data=await call<PetInfo&{size?:number}>("pet_init");
+   const next=data.pet?await loadSheet(data.pet,Math.max(48,Math.min(128,data.size??72))):null;
+   if(disposed||ticket!==request){next?.image.close();return;}
+   sheet()?.image.close();setInfo(data);setSheet(next);setError("");frame=0;
+  }catch(e){if(!disposed&&ticket===request){sheet()?.image.close();setSheet(null);setError(String(e));}}
+ };
+ const subscribe=async<T,>(event:string,handler:(value:T)=>void)=>{const stop=await on<T>(event,handler);if(disposed)stop();else stops.push(stop);};
+ const keydown=(event:KeyboardEvent)=>{if(event.key==="Escape")setExpanded(false);};
+ onCleanup(()=>{disposed=true;request++;stops.forEach(stop=>stop());sheet()?.image.close();window.removeEventListener("keydown",keydown);});
+ onMount(async()=>{
+  window.addEventListener("keydown",keydown);
+  const observer=new ResizeObserver(()=>{if(root)void win.sizeFromBottom(root.getBoundingClientRect().width,root.getBoundingClientRect().height).then(()=>win.keepOnScreen());});
+  if(root)observer.observe(root);stops.push(()=>observer.disconnect());
+  const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
+  const timer=window.setInterval(()=>{
+   const current=sheet();if(!current||!canvas)return;
+   const state=sessions().some(s=>s.status==="waiting")?"waiting":sessions().some(s=>s.status==="error")?"failed":active()?"running":"idle";
+   if(current!==lastSheet||state!==lastState)frame=0;
+   if(current===lastSheet&&state===lastState&&current.frames.idle.length===1&&current.rows.running===current.rows.idle)return;
+   if(!reduced.matches||current!==lastSheet||state!==lastState)drawFrame(canvas,current,state,reduced.matches?0:frame++);
+   lastState=state;lastSheet=current;
+  },160);stops.push(()=>clearInterval(timer));
+  await Promise.all([load(),call<HudView>("hud_view").then(setHud),call<Session[]>("activity_sessions").then(setSessions),subscribe<HudView>("fa://hud",setHud),subscribe<Session[]>("fa://activity",setSessions),subscribe<{type:string}>("fa://pet",event=>{if(event.type==="reload")void load();})]);
+  if(!disposed)await win.show(false);
+ });
+ let press:{x:number;y:number}|null=null,dragged=false;
+ const down=(event:PointerEvent)=>{if(event.button===0&&!(event.target as HTMLElement).closest("button")){dragged=false;press={x:event.screenX,y:event.screenY};}};
+ const move=(event:PointerEvent)=>{if(press&&event.buttons&1&&Math.abs(event.screenX-press.x)+Math.abs(event.screenY-press.y)>4){press=null;dragged=true;void win.drag();}};
+ const menu=async(event:MouseEvent)=>{event.preventDefault();await popupMenu([
+  {text:"Choose pet…",action:()=>void open("pets")},
+  {text:"Activity",action:()=>void open("activity")},
+  {text:"Tasks",action:()=>void open("queue")},
+  "-",{text:"Interrupt task",action:()=>void open("capture",{sela:"1"})},
+  {text:"Back to work",action:()=>void call("return_to_work")},
+  "-",...[56,72,96].map((size,index)=>({text:["Small","Medium","Large"][index],action:()=>void call("save_settings",{values:{pet_size:String(size)}}).then(load)})),
+  "-",{text:"Hide companion",action:()=>void call("pet_hide")},
+ ]);};
+ return <div ref={root} class="pet-companion" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}} onContextMenu={event=>void menu(event)}>
+  <Show when={sheet()}>{current=><canvas ref={canvas} width={current().width} height={current().height} class="companion-sprite" title={`${info()?.pet?.name??"Pet"} · drag to move`} onClick={()=>{if(!dragged)void open("pets");}}/>}</Show>
+  <div class="panel companion-controls">
+   <Show when={hud()?.task}><div class="row"><span class="thread-title ellipsis grow">#1 {hud()!.task!.title}</span><span class="mono faint">{hud()!.timer}</span></div><Show when={hud()!.task!.next_step}><div class="faint ellipsis">{hud()!.task!.next_step}</div></Show></Show>
+   <div class="row tight"><Show when={hud()?.task} fallback={<span class="companion-name grow">Anchor</span>}><Btn label={hud()?.focus_running?"Pause":"Start"} variant="primary" onClick={()=>void call("toggle_focus")}/><Btn label="Done" variant="ghost" onClick={()=>void call("complete_active")}/><span class="spacer"/></Show>
+    <Btn icon="smile" variant="icon" title="Choose pet" onClick={()=>void open("pets")}/><Btn icon="list" variant="icon" title="Tasks" onClick={()=>void open("queue")}/>
+    <button type="button" class="btn icon with-count" title="Activity" aria-label="Activity" aria-expanded={expanded()} aria-controls="activity-tray" onClick={()=>setExpanded(!expanded())}><Icon name="bell"/><Show when={active()}><span class="count">{active()}</span></Show></button>
+    <Btn icon="more" variant="icon" title="More" onClick={event=>void menu(event)}/>
+   </div>
+  </div>
+  <Show when={expanded()}><section id="activity-tray" class="panel companion-tray" aria-label="Activity"><ThreadRows sessions={sessions().slice(0,5)}/><div class="row tray-footer"><Btn label="View all" variant="ghost" onClick={()=>{setExpanded(false);void open("activity");}}/><span class="spacer"/><Btn icon="chevron-up" variant="icon" title="Collapse activity" onClick={()=>setExpanded(false)}/></div></section></Show>
+  <Show when={error()}><div class="panel companion-error" role="alert">Unable to load the selected pet. <button type="button" class="btn link" onClick={()=>void open("pets")}>Choose another</button></div></Show>
+ </div>;
 }

@@ -26,7 +26,7 @@ No Python interpreter or Python modules are used by the application.
 
 ## Install a release
 
-Linux x86_64 with GTK 3 is supported. On Debian/Ubuntu, install the runtime with
+Linux x86_64 with GTK 3 and Windows 10/11 x86_64 (WebView2) are supported. On Debian/Ubuntu, install the runtime with
 `sudo apt install libgtk-3-0 webp-pixbuf-loader`. X11 is recommended; XWayland can display the windows,
 but inspecting and activating native Wayland windows is compositor dependent.
 
@@ -58,7 +58,7 @@ focus-anchor --export today  # Markdown: today, week, or all
 
 ## Pets
 
-There is no built-in pet and no automatic pet selection. Choose a local package
+The picker includes Default (the existing Anchor app icon), None (controls only), and local packages. Existing selections are preserved. Choose a local package
 in Settings, or import a folder, `pet.json`, or ZIP. Import copies the manifest
 and spritesheet into the local library, so the source folder can be moved later.
 
@@ -111,8 +111,7 @@ with an unknown status after its heartbeat expires.
 
 ## Windows
 
-The upstream Rust/Tauri application in `app/` is retained. Download its Windows
-setup executable from GitHub Releases, or use `install.ps1` to download and launch
+The upstream Rust/Tauri application from PR #2 in `app/` is retained. Its companion uses the same package parser and session readers as Linux, with the same on-demand activity tray and preview picker. Download `focus-anchor-windows-x86_64-setup.exe` from GitHub Releases, or use `install.ps1` to download and launch
 the latest published Windows installer. `-Installer PATH` uses a local installer.
 The legacy Python/Qt implementation and Python installer have been removed.
 The Linux native GTK app and Windows Tauri app share the existing database schema;

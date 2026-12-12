@@ -60,7 +60,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .panel {
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border-radius: 4px;
   margin: 0;
 }
 .panel.tone-chat { border-color: var(--warn); }
@@ -73,7 +73,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 30px; padding: 0 12px; border-radius: 8px;
+  height: 30px; padding: 0 12px; border-radius: 4px;
   background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text);
   cursor: pointer; white-space: nowrap; flex: none;
 }
@@ -100,7 +100,7 @@ svg.ic { flex: none; }
 
 /* ---------- inputs ---------- */
 .input, .textarea, .select {
-  width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 8px;
+  width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 4px;
   background: var(--surface-2); border: 1px solid var(--border-strong); outline: none;
   user-select: text;
 }
@@ -123,7 +123,7 @@ svg.ic { flex: none; }
 /* segmented kind picker */
 .segment { display: inline-flex; flex: none; }
 .segment button { height: 30px; padding: 0 12px; background: var(--surface); color: var(--muted); border: 1px solid var(--border-strong); cursor: pointer; }
-.segment button:first-child { border-radius: 8px 0 0 8px; }
+.segment button:first-child { border-radius: 4px 0 0 8px; }
 .segment button:last-child { border-radius: 0 8px 8px 0; border-left: none; }
 .segment button.on { background: var(--surface-2); color: var(--text); }
 
@@ -146,11 +146,11 @@ svg.ic { flex: none; }
 .line.fun > i { background: var(--danger); }
 
 /* cards */
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 12px 8px 16px; display: flex; flex-direction: column; gap: 8px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 12px 12px 8px 16px; display: flex; flex-direction: column; gap: 8px; }
 .card:hover { border-color: var(--border-strong); }
 .card.active { background: #1c1c1f; border-color: var(--border-strong); }
 .card.waiting { background: var(--bg); border-style: dashed; }
-.notes { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+.notes { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
 .divider { color: var(--faint); font-size: 12px; padding-top: 8px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 24px 24px; }
 
@@ -171,3 +171,41 @@ svg.ic { flex: none; }
 .form { display: grid; grid-template-columns: 208px 1fr; gap: 8px 16px; align-items: center; }
 .form .full { grid-column: 1 / -1; }
 .form label.k { color: var(--text); }
+
+/* Shared companion hierarchy: controls first; activity is opened explicitly. */
+.pet-companion { width: 260px; padding: 4px; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.companion-sprite { align-self: flex-end; cursor: grab; }
+.companion-controls { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; border-radius: 4px; }
+.companion-name { font-size: 12px; font-weight: 500; }
+.companion-controls .btn { height: 26px; padding: 0 7px; font-size: 11px; border-radius: 4px; }
+.companion-controls .btn.icon { width: 26px; padding: 0; }
+.companion-controls .btn.with-count { width: auto; padding: 0 5px; }
+.companion-controls .row { gap: 3px; }
+.companion-tray { border-radius: 4px; overflow: hidden; }
+.thread-rows { display: flex; flex-direction: column; }
+.thread-row { appearance: none; background: transparent; color: var(--text); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; padding: 9px 10px; text-align: left; }
+button.thread-row { cursor: pointer; }
+button.thread-row:hover { background: var(--surface-2); }
+.thread-title { font-size: 12px; font-weight: 500; }
+.thread-row .faint { font-size: 11px; }
+.provider-icon { flex: none; margin-top: 1px; object-fit: contain; }
+.activity-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--faint); margin-top: 6px; }
+.activity-dot.running { background: var(--accent); }
+.activity-dot.waiting { background: var(--warn); }
+.activity-dot.error { background: var(--danger); }
+.tray-footer { padding: 2px 6px; }
+.tray-footer .btn { height: 26px; font-size: 11px; }
+.activity-empty { padding: 14px; }
+.activity-page { height: 100vh; }
+.activity-source { min-width: 120px; }
+.companion-error { font-size: 11px; padding: 8px 10px; }
+.pet-picker-page { height: 100vh; }
+.pet-choices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-content: start; gap: 8px; min-height: 160px; }
+.pet-choice { appearance: none; display: flex; flex-direction: column; min-width: 0; padding: 10px; gap: 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; text-align: left; cursor: pointer; }
+.pet-choice:hover { border-color: var(--border-strong); background: var(--surface); }
+.pet-choice[aria-checked="true"] { border-color: var(--faint); background: var(--surface-2); }
+.pet-choice:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+.pet-choice-preview { height: 80px; display: flex; align-items: center; justify-content: center; width: 100%; }
+.pet-choice-preview canvas { max-width: 100%; max-height: 80px; object-fit: contain; }
+.pet-choice-name { font-size: 13px; max-width: 100%; }
+.pet-choice .faint { font-size: 11px; max-width: 100%; }

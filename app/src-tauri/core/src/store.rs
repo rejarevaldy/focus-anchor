@@ -26,10 +26,10 @@ pub fn default_settings() -> Vec<(&'static str, &'static str)> {
         ),
         ("guard_enabled", "1"),
         ("pet_enabled", "1"),
-        ("pet_id", "nezukocoder"),
+        ("pet_id", "default"),
         ("bb_monitor_enabled", "1"),
         ("max_active_today", "3"),
-        ("language", "auto"),
+        ("language", "en"),
         ("capture_hotkey", if cfg!(windows) { "Ctrl+Alt+T" } else { "" }),
         ("hud_pos", ""),
         ("hud_compact", "0"),
@@ -180,6 +180,13 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        let legacy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')", [], |r|r.get(0))?;
+        if legacy {
+            let columns = conn.prepare("PRAGMA table_info(tasks)")?.query_map([],|r|r.get::<_,String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            if ["description","done_problem","done_solution","done_action"].iter().any(|column| !columns.iter().any(|existing|existing==column)) {
+                conn.backup(rusqlite::DatabaseName::Main, path.with_extension(format!("before-rust-{}.bak",Local::now().timestamp_millis())),None)?;
+            }
+        }
         // Readers (CLI flags) never block the running app and vice versa.
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()));
         let store = Store { conn, path: path.to_path_buf() };

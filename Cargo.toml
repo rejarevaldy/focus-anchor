@@ -1,12 +1,13 @@
 [package]
 name = "focus-anchor"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 description = "Native Rust focus/task manager with imported pets and agent activity"
 
 [dependencies]
+focus-anchor-core = { path="app/src-tauri/core" }
 serde_json = "1"
 fs2 = "0.4"
 gtk = "0.18"

@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::controller::{Controller, Effect, HudView};
@@ -127,6 +128,8 @@ pub async fn open_window(app: AppHandle, kind: String, params: HashMap<String, S
         "edit" => "edit",
         "subtasks" => "subtasks",
         "threads" => "threads",
+        "pets" => "pets",
+        "activity" => "activity",
         other => return Err(format!("unknown window {other}")),
     };
     let params: Vec<(&'static str, String)> = params
@@ -161,7 +164,9 @@ pub async fn capture_task(
     as_sela: bool,
     to_inbox: bool,
 ) -> Res<()> {
-    ctl.act(&app, |i, _| i.capture_task(&title, &kind, &next_step, &due_time, &description, as_sela, to_inbox))
+    ctl.act(&app, |i, _| {
+        i.capture_task(&title, &kind, &next_step, &due_time, &description, as_sela, to_inbox)
+    })
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -212,7 +217,9 @@ pub async fn save_done_notes(
     action: String,
 ) -> Res<()> {
     ctl.act(&app, |i, _| {
-        i.store.update_done_notes(id, &problem, &solution, &action).map_err(err)?;
+        i.store
+            .update_done_notes(id, &problem, &solution, &action)
+            .map_err(err)?;
         i.flash(tr("banner.notes_saved", &[]), 3.0);
         Ok(())
     })
@@ -220,7 +227,9 @@ pub async fn save_done_notes(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn add_subtask(app: AppHandle, ctl: State<'_, Controller>, task_id: i64, title: String) -> Res<()> {
-    ctl.act(&app, |i, _| i.store.add_subtask(task_id, &title).map(|_| ()).map_err(err))
+    ctl.act(&app, |i, _| {
+        i.store.add_subtask(task_id, &title).map(|_| ()).map_err(err)
+    })
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -243,21 +252,43 @@ pub struct LinkResult {
 
 /// Link a pasted reference (`thr_…`, `@thread:thr_…` or a URL). Unknown titles are fetched from BB.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn link_thread(app: AppHandle, ctl: State<'_, Controller>, task_id: i64, raw: String, title: Option<String>) -> Res<LinkResult> {
+pub async fn link_thread(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    task_id: i64,
+    raw: String,
+    title: Option<String>,
+) -> Res<LinkResult> {
     let Some(tid) = extract_thread_id(&raw) else {
-        return Ok(LinkResult { status: "bad".into(), title: String::new(), id: String::new() });
+        return Ok(LinkResult {
+            status: "bad".into(),
+            title: String::new(),
+            id: String::new(),
+        });
     };
     let result = ctl.act(&app, |i, fx| {
         let known: Option<String> = title.clone().filter(|t| !t.trim().is_empty()).or_else(|| {
-            i.bb.active.iter().chain(&i.bb.recent_threads).find(|t| t.id == tid).map(|t| t.title.clone())
+            i.bb.active
+                .iter()
+                .chain(&i.bb.recent_threads)
+                .find(|t| t.id == tid)
+                .map(|t| t.title.clone())
         });
         let name = known.unwrap_or_else(|| tid.clone());
         let _ = i.store.link_thread(task_id, &tid, &name);
         if name == tid {
             fx.push(Effect::Resolve(vec![tid.clone()]));
-            LinkResult { status: "fetching".into(), title: name, id: tid.clone() }
+            LinkResult {
+                status: "fetching".into(),
+                title: name,
+                id: tid.clone(),
+            }
         } else {
-            LinkResult { status: "linked".into(), title: name, id: tid.clone() }
+            LinkResult {
+                status: "linked".into(),
+                title: name,
+                id: tid.clone(),
+            }
         }
     });
     Ok(result)
@@ -289,7 +320,9 @@ pub async fn open_bb(app: AppHandle, ctl: State<'_, Controller>, thread_id: Opti
     if let Some(tid) = thread_id.as_deref() {
         bb_io::open_bb_thread(tid);
     }
-    let activated = winsys::find_bb_window_id().map(winsys::activate_window).unwrap_or(false);
+    let activated = winsys::find_bb_window_id()
+        .map(winsys::activate_window)
+        .unwrap_or(false);
     ctl.act(&app, |i, _| {
         let key = match (activated, thread_id.is_some()) {
             (true, true) => "banner.opening_thread",
@@ -305,7 +338,13 @@ pub async fn open_bb(app: AppHandle, ctl: State<'_, Controller>, thread_id: Opti
 // ---------------------------------------------------------------------------- timebox & overlay
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn timebox_action(app: AppHandle, ctl: State<'_, Controller>, action: String, task_id: i64, breadcrumb: String) -> Res<()> {
+pub async fn timebox_action(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    action: String,
+    task_id: i64,
+    breadcrumb: String,
+) -> Res<()> {
     ctl.act(&app, |i, fx| match action.as_str() {
         "done" => i.complete_active(fx),
         "rotate" => i.rotate_task(&breadcrumb),
@@ -338,13 +377,26 @@ pub async fn overlay_action(app: AppHandle, ctl: State<'_, Controller>, action: 
 pub async fn queue_view(ctl: State<'_, Controller>) -> Res<QueueView> {
     let inner = ctl.lock();
     let s = &inner.store;
-    let today = s.list_tasks("today").map_err(err)?.into_iter().map(|t| card(s, t)).collect();
-    let inbox = s.list_tasks("inbox").map_err(err)?.into_iter().map(|t| card(s, t)).collect();
+    let today = s
+        .list_tasks("today")
+        .map_err(err)?
+        .into_iter()
+        .map(|t| card(s, t))
+        .collect();
+    let inbox = s
+        .list_tasks("inbox")
+        .map_err(err)?
+        .into_iter()
+        .map(|t| card(s, t))
+        .collect();
     Ok(QueueView {
         today,
         inbox,
         max_active: s.get_int_setting("max_active_today", 3),
-        done_today: s.list_completed_since(Some(start_of_today(local_now()))).map_err(err)?.len(),
+        done_today: s
+            .list_completed_since(Some(start_of_today(local_now())))
+            .map_err(err)?
+            .len(),
     })
 }
 
@@ -366,7 +418,10 @@ pub async fn done_view(ctl: State<'_, Controller>, scope: String) -> Res<DoneVie
         let day = if day.is_empty() { "—".to_string() } else { day };
         match groups.last_mut() {
             Some(g) if g.day == day => g.tasks.push(card(s, t)),
-            _ => groups.push(DayGroup { day, tasks: vec![card(s, t)] }),
+            _ => groups.push(DayGroup {
+                day,
+                tasks: vec![card(s, t)],
+            }),
         }
     }
     Ok(DoneView { groups, count })
@@ -391,11 +446,19 @@ pub async fn queue_op(app: AppHandle, ctl: State<'_, Controller>, op: String, id
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn quick_add(app: AppHandle, ctl: State<'_, Controller>, title: String, kind: String) -> Res<()> {
-    ctl.act(&app, |i, _| i.store.add_task(&title, &kind, "", "today", "", false, "").map(|_| ()).map_err(err))
+    ctl.act(&app, |i, _| {
+        i.store
+            .add_task(&title, &kind, "", "today", "", false, "")
+            .map(|_| ())
+            .map_err(err)
+    })
 }
 
 fn markdown(ctl: &Controller, scope: &str) -> Res<String> {
-    ctl.lock().store.format_completed_markdown(scope, local_now(), None).map_err(err)
+    ctl.lock()
+        .store
+        .format_completed_markdown(scope, local_now(), None)
+        .map_err(err)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -408,7 +471,13 @@ pub async fn copy_markdown(app: AppHandle, ctl: State<'_, Controller>, scope: St
 #[tauri::command(rename_all = "snake_case")]
 pub async fn export_markdown(ctl: State<'_, Controller>, scope: String) -> Res<String> {
     let md = markdown(&ctl, &scope)?;
-    let dir = ctl.lock().store.path().parent().map(|p| p.join("reports")).ok_or("no data dir")?;
+    let dir = ctl
+        .lock()
+        .store
+        .path()
+        .parent()
+        .map(|p| p.join("reports"))
+        .ok_or("no data dir")?;
     std::fs::create_dir_all(&dir).map_err(err)?;
     let now = local_now();
     let date = now.format("%Y-%m-%d").to_string();
@@ -427,8 +496,10 @@ pub async fn export_markdown(ctl: State<'_, Controller>, scope: String) -> Res<S
 #[tauri::command(rename_all = "snake_case")]
 pub async fn settings_view(ctl: State<'_, Controller>) -> Res<Value> {
     let inner = ctl.lock();
-    let pets: Vec<Value> =
-        discover_pets(None).into_iter().map(|p| json!({ "id": p.id, "name": p.display_name })).collect();
+    let pets: Vec<Value> = discover_pets(None)
+        .into_iter()
+        .map(|p| json!({ "id": p.id, "name": p.display_name }))
+        .collect();
     Ok(json!({
         "settings": inner.store.all_settings(),
         "pets": pets,
@@ -451,32 +522,87 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
     let inner = ctl.lock();
     let wanted = inner.store.get_setting("pet_id");
     let pets = discover_pets(None);
-    let chosen = pets.iter().find(|p| p.id == wanted).or(pets.first());
+    let chosen = if wanted=="none" {None}else{pets.iter().find(|p|p.id==wanted||p.id.ends_with(&format!(":{wanted}"))).or_else(||pets.iter().find(|p|p.id=="default"))};
     let list: Vec<Value> = pets
         .iter()
-        .map(|p| json!({ "id": p.id, "name": p.display_name, "current": Some(&p.id) == chosen.map(|c| &c.id) }))
+        .map(|p| json!({ "id": p.id, "name": p.display_name, "source":p.source, "version":p.sprite_version, "columns":p.columns, "rows":p.rows, "claude_layout":p.claude_layout, "current": Some(&p.id) == chosen.map(|c| &c.id) }))
         .collect();
     let mut out = inner.pet_init();
     out["pet"] = match chosen {
-        Some(p) => json!({ "id": p.id, "name": p.display_name, "version": p.sprite_version }),
+        Some(p) => {
+            json!({ "id": p.id, "name": p.display_name, "source":p.source, "version": p.sprite_version, "columns":p.columns, "rows":p.rows, "claude_layout":p.claude_layout })
+        }
         None => Value::Null,
     };
     out["pets"] = json!(list);
+    out["size"] = json!(inner.store.get_setting("pet_size").parse::<u32>().unwrap_or(72));
     Ok(out)
+}
+
+#[tauri::command]
+pub async fn activity_sessions(ctl: State<'_, Controller>) -> Res<Vec<focus_anchor_core::activity::Session>> {
+    Ok(ctl.activity.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+#[tauri::command]
+pub async fn import_pet(app: AppHandle) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Pet packages", &["json", "zip"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(err)?;
+        let pet = focus_anchor_core::petpacks::import(&path, &focus_anchor_core::paths::data_dir().join("pets"))
+            .map_err(err)?;
+        Ok(Some(pet.id))
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn setup_claude_hooks(app: AppHandle) -> Res<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let agreed = app
+            .dialog()
+            .message("Add Focus Anchor activity hooks to Claude? Existing settings will be preserved and backed up.")
+            .title("Connect Claude")
+            .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+            .blocking_show();
+        if agreed {
+            let exe = std::env::current_exe().map_err(err)?;
+            focus_anchor_core::hooks::install(&focus_anchor_core::hooks::default_settings(), &exe).map_err(err)?;
+        }
+        Ok(agreed)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// The chosen pet's spritesheet bytes (the page slices the atlas itself).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn pet_sheet(id: String) -> Res<tauri::ipc::Response> {
-    let pet = discover_pets(None).into_iter().find(|p| p.id == id).ok_or("pet not found")?;
+    let pet = discover_pets(None)
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("pet not found")?;
     let bytes = std::fs::read(&pet.spritesheet_path).map_err(err)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn select_pet(app: AppHandle, ctl: State<'_, Controller>, id: String) -> Res<()> {
+    if id != "none" && !discover_pets(None).iter().any(|pet| pet.id == id) {
+        return Err("Pet not found".into());
+    }
     ctl.act(&app, |i, fx| {
         let _ = i.store.set_setting("pet_id", &id);
+        let _ = i.store.set_setting("pet_enabled", "1");
+        fx.push(Effect::PetVisible(true));
         fx.push(Effect::Pet(json!({ "type": "reload" })));
     });
     Ok(())

@@ -20,13 +20,45 @@ struct Spec {
 }
 
 fn spec(kind: &str) -> Spec {
-    let dialog = |width: f64, height: f64| Spec { width, height, framed: false, on_top: true, single: false };
+    let dialog = |width: f64, height: f64| Spec {
+        width,
+        height,
+        framed: false,
+        on_top: true,
+        single: false,
+    };
     match kind {
-        "hud" => Spec { width: 404.0, height: 120.0, framed: false, on_top: true, single: true },
-        "pet" => Spec { width: 300.0, height: 160.0, framed: false, on_top: true, single: true },
-        "queue" => Spec { width: 704.0, height: 640.0, framed: true, on_top: false, single: true },
-        "overlay" => Spec { single: true, ..dialog(496.0, 260.0) },
-        "timebox" => Spec { single: true, ..dialog(500.0, 200.0) },
+        "hud" => Spec {
+            width: 404.0,
+            height: 120.0,
+            framed: false,
+            on_top: true,
+            single: true,
+        },
+        "pet" => Spec {
+            width: 268.0,
+            height: 80.0,
+            framed: false,
+            on_top: true,
+            single: true,
+        },
+        "queue" => Spec {
+            width: 620.0,
+            height: 580.0,
+            framed: true,
+            on_top: false,
+            single: true,
+        },
+        "overlay" => Spec {
+            single: true,
+            ..dialog(496.0, 260.0)
+        },
+        "timebox" => Spec {
+            single: true,
+            ..dialog(500.0, 200.0)
+        },
+        "pets" => dialog(460.0, 460.0),
+        "activity" => dialog(560.0, 520.0),
         "capture" => dialog(520.0, 320.0),
         "step" => dialog(460.0, 180.0),
         "notes" => dialog(540.0, 460.0),
@@ -83,7 +115,12 @@ fn default_position(app: &AppHandle, kind: &str, sp: &Spec) -> Option<(f64, f64)
 
 /// Open a window of `kind`. Dialogs replace an older copy; single windows are raised and
 /// receive the new params as an `fa://params` event.
-pub fn open(app: &AppHandle, kind: &str, params: &[(&str, String)], saved_pos: Option<String>) -> Option<WebviewWindow> {
+pub fn open(
+    app: &AppHandle,
+    kind: &str,
+    params: &[(&str, String)],
+    saved_pos: Option<String>,
+) -> Option<WebviewWindow> {
     let sp = spec(kind);
     let param_obj: serde_json::Map<String, serde_json::Value> =
         params.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
@@ -102,7 +139,11 @@ pub fn open(app: &AppHandle, kind: &str, params: &[(&str, String)], saved_pos: O
         close(app, kind);
     }
 
-    let label = if sp.single { kind.to_string() } else { format!("{kind}-{}", SEQ.fetch_add(1, Ordering::Relaxed)) };
+    let label = if sp.single {
+        kind.to_string()
+    } else {
+        format!("{kind}-{}", SEQ.fetch_add(1, Ordering::Relaxed))
+    };
     let boot = json!({ "view": kind, "params": param_obj });
     let script = format!("window.__FA__ = {boot};");
     let title = if kind == "queue" {
@@ -119,7 +160,10 @@ pub fn open(app: &AppHandle, kind: &str, params: &[(&str, String)], saved_pos: O
         .initialization_script(&script);
 
     if sp.framed {
-        builder = builder.min_inner_size(520.0, 420.0).theme(Some(tauri::Theme::Dark)).resizable(true);
+        builder = builder
+            .min_inner_size(520.0, 420.0)
+            .theme(Some(tauri::Theme::Dark))
+            .resizable(true);
     } else {
         builder = builder
             .decorations(false)

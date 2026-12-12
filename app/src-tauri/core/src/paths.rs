@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 pub const APP_NAME: &str = "focus-anchor";
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     env::var_os("USERPROFILE")
         .filter(|_| cfg!(windows))
         .or_else(|| env::var_os("HOME"))
@@ -23,17 +23,25 @@ fn env_dir(var: &str) -> Option<PathBuf> {
 
 pub fn data_dir() -> PathBuf {
     if cfg!(windows) {
-        env_dir("LOCALAPPDATA").unwrap_or_else(|| home().join("AppData").join("Local")).join(APP_NAME)
+        env_dir("LOCALAPPDATA")
+            .unwrap_or_else(|| home().join("AppData").join("Local"))
+            .join(APP_NAME)
     } else {
-        env_dir("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local").join("share")).join(APP_NAME)
+        env_dir("XDG_DATA_HOME")
+            .unwrap_or_else(|| home().join(".local").join("share"))
+            .join(APP_NAME)
     }
 }
 
 pub fn config_dir() -> PathBuf {
     if cfg!(windows) {
-        env_dir("APPDATA").unwrap_or_else(|| home().join("AppData").join("Roaming")).join(APP_NAME)
+        env_dir("APPDATA")
+            .unwrap_or_else(|| home().join("AppData").join("Roaming"))
+            .join(APP_NAME)
     } else {
-        env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config")).join(APP_NAME)
+        env_dir("XDG_CONFIG_HOME")
+            .unwrap_or_else(|| home().join(".config"))
+            .join(APP_NAME)
     }
 }
 

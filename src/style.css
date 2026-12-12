@@ -1,5 +1,5 @@
 /* Native counterpart of upstream's graphite theme: one accent for active work. */
-window, .fa-surface {
+window, dialog, .fa-surface {
     background-color: #141415;
     color: #ededed;
     font-family: "Inter", "Cantarell", "Segoe UI", sans-serif;
@@ -16,7 +16,7 @@ button {
 .hud-shell {
     background-color: #19191b;
     border: 1px solid #333336;
-    border-radius: 10px;
+    border-radius: 4px;
     padding: 10px 12px;
 }
 .hud-title { font-size: 12px; font-weight: 500; color: #ededed; }
@@ -40,7 +40,7 @@ button {
 }
 .badge-due { color: #c5a574; }
 button.fa-btn, button.fa-btn-primary, button.fa-btn-done, button.fa-btn-ghost {
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 5px 8px;
     font-weight: 400;
     background-color: #232325;
@@ -55,7 +55,7 @@ button:disabled { color: #85858b; background-color: transparent; border-color: t
 .card-row {
     background-color: #19191b;
     border: 1px solid #262628;
-    border-radius: 8px;
+    border-radius: 4px;
     padding: 10px 12px;
 }
 .card-row.active-row { border-color: #414b54; }
@@ -86,13 +86,19 @@ entry, textview, textview text, combobox button {
     border-color: #333336;
     box-shadow: none;
 }
-entry { min-height: 24px; padding: 3px 8px; border-radius: 6px; }
+entry { min-height: 24px; padding: 3px 8px; border-radius: 4px; }
 menu { background-color: #232325; border: 1px solid #333336; padding: 4px; }
 menuitem { padding: 6px 12px; }
 menuitem:hover { background-color: #333336; }
-.thread-list { background-color: #19191b; border: 1px solid #333336; border-radius: 10px; }
+.thread-list { background-color: #19191b; border: 1px solid #333336; border-radius: 4px; }
 .status-running { color: #38bdf8; font-size: 8px; padding-top: 3px; }
 .status-waiting { color: #e9a23b; font-size: 8px; padding-top: 3px; }
 .status-error { color: #e5484d; font-size: 8px; padding-top: 3px; }
 .status-idle { color: #85858b; font-size: 8px; padding-top: 3px; }
 .hud-shell button { font-size: 11px; padding: 4px 6px; }
+.pet-picker flowboxchild { padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; }
+.pet-picker flowboxchild:hover { background-color: #19191b; border-color: #333336; }
+.pet-picker flowboxchild:selected { background-color: #232325; border-color: #85858b; }
+.pet-picker flowboxchild:focus { outline-color: #ededed; }
+
+dialog .dialog-vbox, dialog .dialog-action-area, flowbox { background-color: #141415; color: #ededed; }

@@ -1,4 +1,4 @@
-import { For, Show, createResource, createSignal, type JSX } from "solid-js";
+import { Show, createResource, createSignal, type JSX } from "solid-js";
 import { call } from "../api";
 import { t } from "../i18n";
 import { Btn } from "../ui";
@@ -101,14 +101,7 @@ export default function Settings() {
           <Check k="pet_enabled" label={t("settings.pet_enabled")} />
           <Check k="bb_monitor_enabled" label={t("settings.bb_enabled")} />
           <label class="k">{t("settings.pet")}</label>
-          <Show
-            when={view()!.pets.length}
-            fallback={<span class="muted wrap">{t("settings.no_pets", { path: view()!.pets_dir })}</span>}
-          >
-            <select class="select" value={get("pet_id")} onChange={(e) => set("pet_id", e.currentTarget.value)} style={{ "justify-self": "start" }}>
-              <For each={view()!.pets}>{(p) => <option value={p.id}>{p.name}</option>}</For>
-            </select>
-          </Show>
+          <div class="row"><Btn label="Choose pet…" onClick={()=>void call("open_window",{kind:"pets",params:{}})}/><Btn label="Connect Claude" variant="ghost" onClick={()=>void call<boolean>("setup_claude_hooks").then(connected=>{if(connected)setStatus("Claude connected. Start a new session to see activity.");}).catch(error=>setStatus(String(error)))}/></div>
         </Section>
 
         <Section title={t("settings.section_general")}>

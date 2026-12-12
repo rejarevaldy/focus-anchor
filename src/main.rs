@@ -45,7 +45,7 @@ fn main() {
 fn run(args: Vec<String>) -> store::Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Focus Anchor / achor (Rust)\n\n  focus-anchor                  HUD, task management, and optional imported pet\n  focus-anchor --queue          Open task queue\n  focus-anchor --capture        Capture task\n  focus-anchor --sela           Urgent interruption\n  focus-anchor --pets           Import/select a pet package (no default pet)\n  focus-anchor --agents         Show BB, Codex, and Claude sessions\n  focus-anchor --no-pet         Show task manager without pet window\n  focus-anchor --status         Print active task\n  focus-anchor --week           Print completed tasks this week\n  focus-anchor --export [scope] Export Markdown: all/week/today\n  focus-anchor --import-pet PATH Import pet.json or ZIP\n  focus-anchor --list-pets      List discovered packages\n  focus-anchor --setup-claude-hooks  Add local status hooks, preserving settings\n  focus-anchor --version\n"
+            "Focus Anchor / achor (Rust)\n\n  focus-anchor                  HUD, task management, and optional imported pet\n  focus-anchor --queue          Open task queue\n  focus-anchor --capture        Capture task\n  focus-anchor --sela           Urgent interruption\n  focus-anchor --pets           Choose Anchor, None, or import a pet package\n  focus-anchor --agents         Show BB, Codex, and Claude sessions\n  focus-anchor --no-pet         Show task manager without pet window\n  focus-anchor --status         Print active task\n  focus-anchor --week           Print completed tasks this week\n  focus-anchor --export [scope] Export Markdown: all/week/today\n  focus-anchor --import-pet PATH Import pet.json or ZIP\n  focus-anchor --list-pets      List discovered packages\n  focus-anchor --setup-claude-hooks  Add local status hooks, preserving settings\n  focus-anchor --version\n"
         );
         return Ok(());
     }
@@ -108,6 +108,7 @@ fn run(args: Vec<String>) -> store::Result<()> {
         unsafe {
             std::env::set_var("FOCUS_ANCHOR_DB", dir.join("data.db"));
             std::env::set_var("FOCUS_ANCHOR_CONFIG", dir.join("achor.json"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("share"));
         }
     }
     let command = if args.iter().any(|a| a == "--queue") {
@@ -120,6 +121,8 @@ fn run(args: Vec<String>) -> store::Result<()> {
         "PETS"
     } else if args.iter().any(|a| a == "--agents") {
         "AGENTS"
+    } else if args.iter().any(|a| a == "--quit") {
+        "QUIT"
     } else {
         "SHOW"
     };
@@ -134,6 +137,9 @@ fn run(args: Vec<String>) -> store::Result<()> {
         stream.write_all(command.as_bytes())?;
         return Ok(());
     }
+    if command == "QUIT" {
+        return Ok(());
+    }
     let config = ui::config_path();
     fs::create_dir_all(config.parent().ok_or("Invalid config folder")?)?;
     let lock = OpenOptions::new()
@@ -144,6 +150,11 @@ fn run(args: Vec<String>) -> store::Result<()> {
         .open(config.with_extension("lock"))?;
     lock.try_lock_exclusive()
         .map_err(|_| "Focus Anchor is already running")?;
+    // UI language is English; the local timezone and UTF-8 task content stay unchanged.
+    unsafe {
+        std::env::set_var("LANGUAGE", "en");
+        std::env::set_var("LC_TIME", "C");
+    }
     // GTK uses XWayland so above/all-workspace hints remain available on GNOME.
     if std::env::var_os("GDK_BACKEND").is_none() {
         unsafe {

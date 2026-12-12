@@ -118,11 +118,17 @@ pub struct View {
 }
 impl View {
     pub fn build(app: &gtk::Application, store: Store, no_pet: bool, smoke: bool) -> Rc<Self> {
-        let prefs = fs::read(config_path())
+        let mut prefs = fs::read(config_path())
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({"size":72,"animate":true}));
+        if prefs["petMode"] != "none" && prefs["petManifest"].as_str().is_none() {
+            if let Ok(default) = pets::default_pet() {
+                prefs["petManifest"] = json!(default.manifest);
+                prefs["petMode"] = json!("default");
+            }
+        }
         let provider = gtk::CssProvider::new();
         if let Err(e) = provider.load_from_data(include_bytes!("style.css")) {
             eprintln!("Theme: {e}");
@@ -552,7 +558,7 @@ impl View {
                     &active
                         .as_ref()
                         .map(|t| format!("#1 {}", t.title))
-                        .unwrap_or_else(|| "achor".into()),
+                        .unwrap_or_else(|| "Anchor".into()),
                 );
                 self.step.set_text(
                     &active
@@ -844,6 +850,12 @@ impl View {
             ],
         );
         dialog.set_default_response(gtk::ResponseType::Accept);
+        if let Some(accept) = dialog.widget_for_response(gtk::ResponseType::Accept) {
+            class(&accept, "fa-btn-primary");
+        }
+        if let Some(cancel) = dialog.widget_for_response(gtk::ResponseType::Cancel) {
+            class(&cancel, "fa-btn-ghost");
+        }
         dialog.set_default_size(420, 300);
         dialog.content_area().set_border_width(16);
         dialog.content_area().set_spacing(10);
@@ -1285,42 +1297,117 @@ impl View {
         self.image.set_visible(self.animation.borrow().is_some());
         self.import.set_visible(self.animation.borrow().is_none());
     }
-    fn choose_pet(self: &Rc<Self>) {
-        let dialog = self.dialog("Pet");
-        let choose = gtk::ComboBoxText::new();
-        choose.append(Some(""), "No pet selected");
-        for pet in pets::discover() {
-            choose.append(
-                Some(&pet.manifest.to_string_lossy()),
-                &format!("{} · {}", pet.name, pet.source),
-            );
-        }
-        choose.set_active_id(self.prefs.borrow()["petManifest"].as_str().or(Some("")));
-        dialog.content_area().pack_start(&choose, false, false, 0);
+    fn pet_tile(pet: Option<&pets::Pet>) -> gtk::Box {
+        let tile = gtk::Box::new(Vertical, 6);
+        tile.set_size_request(112, 138);
+        tile.set_border_width(10);
         let preview = gtk::Image::new();
-        preview.set_size_request(80, 80);
-        dialog.content_area().pack_start(&preview, false, false, 0);
-        let preview_change = preview.clone();
-        choose.connect_changed(move |combo| {
-            preview_change.clear();
-            if let Some(path) = combo.active_id().filter(|id| !id.is_empty())
-                && let Ok(pet) = pets::read_manifest(Path::new(path.as_str()), "Preview")
-                && let Ok(sprite) = Sprite::load(&pet, 72)
-            {
-                preview_change.set_from_pixbuf(Some(sprite.frame(0, 0)));
+        preview.set_size_request(72, 80);
+        if let Some(pet) = pet
+            && let Ok(sprite) = Sprite::load(pet, 72)
+        {
+            preview.set_from_pixbuf(Some(sprite.frame(0, 0)));
+        }
+        tile.pack_start(&preview, true, true, 0);
+        let title = pet
+            .map(|p| {
+                p.name.as_str()
+            })
+            .unwrap_or("None");
+        let name = label(title, "section-title");
+        name.set_max_width_chars(16);
+        tile.pack_start(&name, false, false, 0);
+        tile.pack_start(
+            &label(
+                pet.map(|p| {
+                    if p.source == "Default" {
+                        "Default"
+                    } else {
+                        p.source.as_str()
+                    }
+                })
+                .unwrap_or("Controls only"),
+                "hud-step",
+            ),
+            false,
+            false,
+            0,
+        );
+        tile
+    }
+    fn choose_pet(self: &Rc<Self>) {
+        let dialog = self.dialog("Choose pet");
+        dialog.set_default_size(460, 420);
+        if let Some(button) = dialog
+            .widget_for_response(gtk::ResponseType::Accept)
+            .and_then(|w| w.downcast::<gtk::Button>().ok())
+        {
+            button.set_label("Use pet");
+        }
+        let toolbar = gtk::Box::new(Horizontal, 8);
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some("Search pets"));
+        search.set_hexpand(true);
+        toolbar.pack_start(&search, true, true, 0);
+        let import = button("Import…", "fa-btn");
+        toolbar.pack_end(&import, false, false, 0);
+        dialog.content_area().pack_start(&toolbar, false, false, 0);
+        let choices: Rc<RefCell<Vec<Option<pets::Pet>>>> = Rc::new(RefCell::new(
+            std::iter::once(None)
+                .chain(pets::discover().into_iter().map(Some))
+                .collect(),
+        ));
+        let flow = gtk::FlowBox::new();
+        flow.set_selection_mode(gtk::SelectionMode::Single);
+        flow.set_max_children_per_line(3);
+        flow.set_min_children_per_line(2);
+        flow.set_column_spacing(8);
+        flow.set_row_spacing(8);
+        flow.set_activate_on_single_click(true);
+        class(&flow, "pet-picker");
+        let wanted = self.prefs.borrow()["petManifest"]
+            .as_str()
+            .map(PathBuf::from);
+        let mut selected = 0;
+        for (index, pet) in choices.borrow().iter().enumerate() {
+            flow.insert(&Self::pet_tile(pet.as_ref()), -1);
+            if let Some(child) = flow.child_at_index(index as i32) {
+                child.set_tooltip_text(Some(
+                    &pet.as_ref()
+                        .map(|p| format!("{} {}", p.name, p.source))
+                        .unwrap_or("None".into()),
+                ));
             }
-        });
-        choose.emit_by_name::<()>("changed", &[]);
-        let import = button("Import pet…", "fa-btn-primary");
-        dialog.content_area().pack_start(&import, false, false, 0);
+            if pet.as_ref().map(|p| &p.manifest) == wanted.as_ref() {
+                selected = index;
+            }
+        }
+        if let Some(child) = flow.child_at_index(selected as i32) {
+            flow.select_child(&child);
+        }
+        let search_filter = search.clone();
+        flow.set_filter_func(Some(Box::new(move |child| {
+            child
+                .tooltip_text()
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains(&search_filter.text().to_lowercase())
+        })));
+        let flow_search = flow.clone();
+        search.connect_search_changed(move |_| flow_search.invalidate_filter());
+        let viewport = scroll(&flow);
+        viewport.set_min_content_height(270);
+        dialog.content_area().pack_start(&viewport, true, true, 0);
         let weak = Rc::downgrade(self);
-        let choose_clone = choose.clone();
-        let dialog_clone = dialog.downgrade();
+        let flow_import = flow.clone();
+        let choices_import = choices.clone();
+        let dialog_import = dialog.downgrade();
+        let search_import = search.clone();
         import.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
                 let chooser = gtk::FileChooserDialog::new(
-                    Some("Choose a pet package"),
-                    dialog_clone.upgrade().as_ref(),
+                    Some("Import pet"),
+                    dialog_import.upgrade().as_ref(),
                     gtk::FileChooserAction::Open,
                 );
                 chooser.add_buttons(&[
@@ -1337,9 +1424,16 @@ impl View {
                 {
                     match pets::import(&path, &store::data_dir().join("pets")) {
                         Ok(pet) => {
-                            let key = pet.manifest.to_string_lossy();
-                            choose_clone.append(Some(&key), &pet.name);
-                            choose_clone.set_active_id(Some(&key));
+                            let index = choices_import.borrow().len();
+                            flow_import.insert(&Self::pet_tile(Some(&pet)), -1);
+                            if let Some(child) = flow_import.child_at_index(index as i32) {
+                                child.set_tooltip_text(Some(&format!("{} Imported", pet.name)));
+                                flow_import.select_child(&child);
+                            }
+                            choices_import.borrow_mut().push(Some(pet));
+                            search_import.set_text("");
+                            flow_import.invalidate_filter();
+                            flow_import.show_all();
                         }
                         Err(e) => {
                             let message = gtk::MessageDialog::new(
@@ -1359,36 +1453,39 @@ impl View {
             }
         });
         dialog.show_all();
+        search.grab_focus();
         if dialog.run() == gtk::ResponseType::Accept {
-            if let Some(path) = choose.active_id().filter(|id| !id.is_empty()) {
-                match pets::read_manifest(Path::new(path.as_str()), "Selected").and_then(|pet| {
-                    Sprite::load(
-                        &pet,
-                        self.prefs.borrow()["size"].as_i64().unwrap_or(72) as i32,
-                    )?;
-                    Ok(pet)
-                }) {
-                    Ok(pet) => {
-                        self.prefs.borrow_mut()["petManifest"] = json!(pet.manifest);
-                        if let Err(e) = self.store.borrow().set("pet_enabled", "1") {
-                            self.fail(e);
-                        }
-                        self.load_saved_pet();
-                        self.refresh_pet_cards();
-                        self.persist();
+            let selected = flow
+                .selected_children()
+                .first()
+                .and_then(|child| choices.borrow().get(child.index() as usize).cloned())
+                .flatten();
+            match selected {
+                Some(pet) => {
+                    self.prefs.borrow_mut()["petMode"] = json!(if pet.source == "Default" {
+                        "default"
+                    } else {
+                        "custom"
+                    });
+                    self.prefs.borrow_mut()["petManifest"] = json!(pet.manifest);
+                    if let Err(e) = self.store.borrow().set("pet_enabled", "1") {
+                        self.fail(e);
                     }
-                    Err(e) => self.fail(e),
+                    self.load_saved_pet();
                 }
-            } else {
-                self.prefs
-                    .borrow_mut()
-                    .as_object_mut()
-                    .map(|v| v.remove("petManifest"));
-                *self.animation.borrow_mut() = None;
-                self.image.hide();
-                self.import.show();
-                self.persist();
+                None => {
+                    self.prefs
+                        .borrow_mut()
+                        .as_object_mut()
+                        .map(|p| p.remove("petManifest"));
+                    self.prefs.borrow_mut()["petMode"] = json!("none");
+                    *self.animation.borrow_mut() = None;
+                    self.image.hide();
+                    self.import.show();
+                }
             }
+            self.refresh_pet_cards();
+            self.persist();
         }
         dispose(dialog);
     }
@@ -1550,7 +1647,23 @@ impl View {
                 v.notebook.set_current_page(Some(3));
             }
         });
-        self.pet_cards.pack_start(&all, false, false, 0);
+        let footer = gtk::Box::new(Horizontal, 4);
+        footer.pack_start(&all, true, true, 0);
+        let collapse = button("", "fa-btn-ghost");
+        collapse.set_image(Some(&gtk::Image::from_icon_name(
+            Some("pan-up-symbolic"),
+            gtk::IconSize::Menu,
+        )));
+        collapse.set_always_show_image(true);
+        collapse.set_tooltip_text(Some("Collapse activity"));
+        let weak = Rc::downgrade(self);
+        collapse.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.toggle_activity();
+            }
+        });
+        footer.pack_end(&collapse, false, false, 0);
+        self.pet_cards.pack_start(&footer, false, false, 0);
         for child in self.pet_cards.children() {
             child.show_all();
         }
@@ -1830,6 +1943,10 @@ impl View {
     }
     pub fn command(self: &Rc<Self>, command: &str) {
         match command {
+            "QUIT" => {
+                self.shutdown();
+                self.app.quit();
+            }
             "QUEUE" => self.show_queue(),
             "CAPTURE" => self.capture(),
             "SELA" => self.interrupt(),
@@ -1902,6 +2019,12 @@ impl View {
                     ("Queue pages", v.notebook.n_pages() == 5),
                     ("BB, Codex, and Claude icons", crate::icons::available()),
                     (
+                        "Default pet renders",
+                        pets::default_pet()
+                            .and_then(|pet| Sprite::load(&pet, 72))
+                            .is_ok(),
+                    ),
+                    (
                         "One compact floating window",
                         v.hud == v.pet && v.pet.size().0 <= 290,
                     ),
@@ -1915,8 +2038,8 @@ impl View {
                             .any(|b| b.child().is_some_and(|w| w.is::<gtk::Box>())),
                     ),
                     (
-                        "No default pet",
-                        v.animation.borrow().is_none() && v.import.is_visible(),
+                        "Anchor default is selected",
+                        v.animation.borrow().is_some() && !v.import.is_visible(),
                     ),
                 ];
                 checks.push(("Thread tray starts collapsed", !v.pet_cards.is_visible()));
@@ -1978,8 +2101,70 @@ impl View {
                 v.links(id);
                 answer(true, None);
                 v.done_notes(id);
-                answer(false, None);
+                let picker_path = dir.join("picker.png");
+                let picker_check = Rc::new(Cell::new(false));
+                let picker_result = picker_check.clone();
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    fn flow(widget: &gtk::Widget) -> Option<gtk::FlowBox> {
+                        if let Some(found) = widget.downcast_ref::<gtk::FlowBox>() {
+                            return Some(found.clone());
+                        }
+                        widget
+                            .downcast_ref::<gtk::Container>()
+                            .and_then(|container| container.children().iter().find_map(flow))
+                    }
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("Choose pet")
+                        {
+                            if let Some(grid) = flow(dialog.upcast_ref()) {
+                                picker_result.set(grid.children().len() >= 2);
+                                for child in grid.children() {
+                                    if let Ok(child) = child.downcast::<gtk::FlowBoxChild>()
+                                        && child
+                                            .tooltip_text()
+                                            .is_some_and(|text| text.contains("Default"))
+                                    {
+                                        grid.select_child(&child);
+                                    }
+                                }
+                            }
+                            let picker = dialog.clone();
+                            let image_path = picker_path.clone();
+                            glib::timeout_add_local_once(Duration::from_millis(200), move || {
+                                if let Some(window) = picker.window() {
+                                    let size = picker.allocation();
+                                    if let Some(image) =
+                                        window.pixbuf(0, 0, size.width(), size.height())
+                                    {
+                                        let _ = image.savev(&image_path, "png", &[]);
+                                    }
+                                }
+                                picker.response(gtk::ResponseType::Cancel);
+                            });
+                        }
+                    }
+                });
                 v.choose_pet();
+                checks.push((
+                    "Preview gallery includes Default and None",
+                    picker_check.get(),
+                ));
+                checks.push((
+                    "Cancel preserves pet selection",
+                    v.animation.borrow().is_some(),
+                ));
+                let dark_picker = gtk::gdk_pixbuf::Pixbuf::from_file(dir.join("picker.png"))
+                    .ok()
+                    .is_some_and(|image| {
+                        image
+                            .read_pixel_bytes()
+                            .as_ref()
+                            .iter()
+                            .take(3)
+                            .all(|value| *value < 64)
+                    });
+                checks.push(("Picker uses the app theme", dark_picker));
                 checks.push(("Edit, subtasks, links, notes, and pet dialogs", true));
                 v.search.set_text("BB running");
                 v.search.emit_by_name::<()>("search-changed", &[]);

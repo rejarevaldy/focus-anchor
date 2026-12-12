@@ -150,7 +150,10 @@ impl Inner {
         let total = (self.timebox_seconds()).max(60) as f64;
         let remaining = self.timebox_remaining.max(0.0);
         let (timer, tone) = match &self.detour {
-            Some((label, kind)) => (label.clone(), if kind == "entertainment" { "fun" } else { "chat" }.to_string()),
+            Some((label, kind)) => (
+                label.clone(),
+                if kind == "entertainment" { "fun" } else { "chat" }.to_string(),
+            ),
             None => (
                 fmt_mmss(remaining.round() as i64),
                 if self.focus_running { "running" } else { "paused" }.to_string(),
@@ -253,11 +256,20 @@ impl Inner {
             self.flash(tr("banner.all_done", &[]), 6.0);
         }
         if self.pet_visible {
-            fx.push(self.pet_reaction("jumping", tr("pet.task_done", &[("title", &clip(title, 42))]), 4.0, 6.0, "done"));
+            fx.push(self.pet_reaction(
+                "jumping",
+                tr("pet.task_done", &[("title", &clip(title, 42))]),
+                4.0,
+                6.0,
+                "done",
+            ));
         }
         self.sync_pet("", fx);
         if let Some(d) = done {
-            fx.push(Effect::Open("notes", vec![("task_id", d.id.to_string()), ("just", "1".into())]));
+            fx.push(Effect::Open(
+                "notes",
+                vec![("task_id", d.id.to_string()), ("just", "1".into())],
+            ));
         }
     }
 
@@ -284,7 +296,10 @@ impl Inner {
                     "done",
                 ));
             }
-            fx.push(Effect::Open("notes", vec![("task_id", done.id.to_string()), ("just", "1".into())]));
+            fx.push(Effect::Open(
+                "notes",
+                vec![("task_id", done.id.to_string()), ("just", "1".into())],
+            ));
         }
     }
 
@@ -332,7 +347,11 @@ impl Inner {
                 .store
                 .add_task(title, kind, next_step, bucket, due_time, false, description)
                 .map_err(|e| e.to_string())?;
-            let key = if to_inbox { "banner.added_inbox" } else { "banner.added_today" };
+            let key = if to_inbox {
+                "banner.added_inbox"
+            } else {
+                "banner.added_today"
+            };
             self.flash(tr(key, &[("title", &t.title)]), 4.0);
         }
         Ok(())
@@ -340,7 +359,9 @@ impl Inner {
 
     pub fn extend_timebox(&mut self, task_id: i64, breadcrumb: &str) {
         if !breadcrumb.trim().is_empty() {
-            let _ = self.store.update_task(task_id, None, None, Some(breadcrumb), None, None);
+            let _ = self
+                .store
+                .update_task(task_id, None, None, Some(breadcrumb), None, None);
         }
         self.timebox_remaining = 15.0 * 60.0;
         self.focus_running = true;
@@ -382,7 +403,9 @@ impl Inner {
             .collect();
         for key in settled {
             if let Some((x, y, _)) = self.pending_pos.remove(key) {
-                let _ = self.store.set_setting(key, &format!("{},{}", x.round() as i64, y.round() as i64));
+                let _ = self
+                    .store
+                    .set_setting(key, &format!("{},{}", x.round() as i64, y.round() as i64));
             }
         }
 
@@ -416,8 +439,15 @@ impl Inner {
                 self.sync_pet("", fx);
             }
             GuardState::Detour => {
-                let tag = if result.category == "chat" { tr("hud.detour_chat", &[]) } else { tr("hud.detour_fun", &[]) };
-                self.detour = Some((format!("{tag} {}", fmt_mmss(result.remaining_seconds)), result.category.clone()));
+                let tag = if result.category == "chat" {
+                    tr("hud.detour_chat", &[])
+                } else {
+                    tr("hud.detour_fun", &[])
+                };
+                self.detour = Some((
+                    format!("{tag} {}", fmt_mmss(result.remaining_seconds)),
+                    result.category.clone(),
+                ));
                 self.sync_pet(&result.category, fx);
             }
             GuardState::Snoozed => {
@@ -471,7 +501,12 @@ impl Inner {
         self.sync_pet(&detour_kind, fx);
 
         let mut titles = HashMap::new();
-        for t in snap.recent_threads.iter().chain(&snap.recent_finished).chain(&snap.active) {
+        for t in snap
+            .recent_threads
+            .iter()
+            .chain(&snap.recent_finished)
+            .chain(&snap.active)
+        {
             if !t.id.is_empty() && t.title != t.id {
                 titles.insert(t.id.clone(), t.title.clone());
             }
@@ -483,19 +518,27 @@ impl Inner {
             fx.push(Effect::Resolve(unresolved));
         }
 
-        let running: Vec<PetCard> =
-            snap.active.iter().take(4).map(|t| self.card("run", "running", t, "pet.status_running", false)).collect();
+        let running: Vec<PetCard> = snap
+            .active
+            .iter()
+            .take(4)
+            .map(|t| self.card("run", "running", t, "pet.status_running", false))
+            .collect();
         if running != self.running_cards {
             self.running_cards = running.clone();
             fx.push(Effect::Pet(json!({ "type": "running", "items": running })));
         }
         for t in &snap.newly_finished {
             let card = self.card("done", "done", t, "pet.status_done", true);
-            fx.push(Effect::Pet(json!({ "type": "notice", "item": card, "reaction": "jumping", "seconds": 6.0 })));
+            fx.push(Effect::Pet(
+                json!({ "type": "notice", "item": card, "reaction": "jumping", "seconds": 6.0 }),
+            ));
         }
         for t in &snap.newly_errored {
             let card = self.card("err", "error", t, "pet.status_error", true);
-            fx.push(Effect::Pet(json!({ "type": "notice", "item": card, "reaction": "failed", "seconds": 6.0 })));
+            fx.push(Effect::Pet(
+                json!({ "type": "notice", "item": card, "reaction": "failed", "seconds": 6.0 }),
+            ));
         }
         changed
     }
@@ -588,11 +631,15 @@ pub fn guard_config(store: &Store) -> GuardConfig {
 
 pub struct Controller {
     inner: Mutex<Inner>,
+    pub activity: Mutex<Vec<focus_anchor_core::activity::Session>>,
 }
 
 impl Controller {
     pub fn new(store: Store) -> Self {
-        Controller { inner: Mutex::new(Inner::new(store)) }
+        Controller {
+            inner: Mutex::new(Inner::new(store)),
+            activity: Mutex::new(Vec::new()),
+        }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {

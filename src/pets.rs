@@ -1,124 +1,11 @@
-use crate::store::{self, Result};
-#[cfg(test)]
-use gtk::gdk_pixbuf::Colorspace;
+use crate::store::Result;
+pub use focus_anchor_core::petpacks::{Pet, default_pet, discover, read_manifest};
 use gtk::gdk_pixbuf::{InterpType, Pixbuf};
-use serde_json::{Value, json};
-use std::{
-    collections::HashSet,
-    fs::{self, File},
-    io::Read,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
-const MAX_FILE: u64 = 16 * 1024 * 1024;
-#[derive(Clone, Debug)]
-pub struct Pet {
-    pub manifest: PathBuf,
-    pub name: String,
-    pub source: String,
-    pub image: PathBuf,
-    pub rows: i32,
-    pub columns: i32,
-    pub claude_layout: bool,
-}
-pub fn read_manifest(path: &Path, source: &str) -> Result<Pet> {
-    if fs::metadata(path)?.len() > 16384 {
-        return Err("pet.json is too large".into());
-    }
-    let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let folder = path.parent().ok_or("Invalid pet folder")?.canonicalize()?;
-    let relative = Path::new(
-        value["spritesheetPath"]
-            .as_str()
-            .or_else(|| value["spritesheet"].as_str())
-            .ok_or("The pet manifest must specify a spritesheet")?,
-    );
-    if relative.is_absolute() {
-        return Err("The sprite path must stay inside the package".into());
-    }
-    let image = folder.join(relative).canonicalize()?;
-    if !image.starts_with(&folder) || !image.is_file() || fs::metadata(&image)?.len() > MAX_FILE {
-        return Err("Invalid or oversized spritesheet".into());
-    }
-    let version = value["spriteVersionNumber"].as_i64().unwrap_or(1);
-    let rows = match version {
-        1 => 9,
-        2 => 11,
-        _ => return Err("Unsupported sprite version; use v1 or v2".into()),
-    };
-    let (_, width, height) = Pixbuf::file_info(&image)
-        .ok_or("Cannot read the spritesheet. WebP files require webp-pixbuf-loader.")?;
-    let (columns, rows) = match (
-        value["grid"]["cols"].as_i64(),
-        value["grid"]["rows"].as_i64(),
-    ) {
-        (Some(columns), Some(rows)) => (
-            i32::try_from(columns).unwrap_or(0),
-            i32::try_from(rows).unwrap_or(0),
-        ),
-        _ if value["spritesheetPath"].is_null() && width % 9 == 0 && height % 8 == 0 => (9, 8),
-        _ => (8, rows),
-    };
-    if !matches!((columns, rows), (8, 9) | (8, 11) | (9, 8))
-        || !(columns..=4096).contains(&width)
-        || !(rows..=4096).contains(&height)
-        || width % columns != 0
-        || height % rows != 0
-    {
-        return Err("Use a Codex 8×9 / 8×11 or Claude Pet 9×8 spritesheet grid".into());
-    }
-    Ok(Pet {
-        manifest: path.canonicalize()?,
-        name: value["displayName"]
-            .as_str()
-            .or_else(|| value["name"].as_str())
-            .unwrap_or("Pet")
-            .chars()
-            .take(100)
-            .collect(),
-        source: source.into(),
-        image,
-        rows,
-        columns,
-        claude_layout: columns == 9 && rows == 8,
-    })
-}
-pub fn discover() -> Vec<Pet> {
-    let user = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let roots = [
-        (store::data_dir().join("pets"), "Imported"),
-        (
-            std::env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| user.join(".codex"))
-                .join("pets"),
-            "Codex",
-        ),
-        (
-            std::env::var_os("CLAUDE_PET_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| user.join(".claude-pet"))
-                .join("pets"),
-            "Claude",
-        ),
-        (user.join(".codepet/pets"), "Claude"),
-        (user.join(".claude/pets"), "Claude"),
-    ];
-    let mut found = vec![];
-    let mut seen = HashSet::new();
-    for (root, source) in roots {
-        if let Ok(entries) = fs::read_dir(root) {
-            for entry in entries.flatten().take(128) {
-                if let Ok(pet) = read_manifest(&entry.path().join("pet.json"), source)
-                    && seen.insert(pet.manifest.clone())
-                {
-                    found.push(pet);
-                }
-            }
-        }
-    }
-    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.source.cmp(&b.source)));
-    found
+use std::path::Path;
+pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
+    let pet = focus_anchor_core::petpacks::import(source, destination)?;
+    Sprite::load(&pet, 72)?;
+    Ok(pet)
 }
 pub struct Sprite {
     pub frames: Vec<Vec<Pixbuf>>,
@@ -189,107 +76,23 @@ impl Sprite {
         &row[index % row.len()]
     }
 }
-struct Stage(PathBuf);
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-fn manifests(root: &Path, depth: u8, result: &mut Vec<PathBuf>) -> Result<()> {
-    if depth > 3 {
-        return Ok(());
-    }
-    for entry in fs::read_dir(root)?.take(128) {
-        let entry = entry?;
-        if entry.file_type()?.is_symlink() {
-            return Err("Pet packages cannot contain symlinks".into());
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            manifests(&path, depth + 1, result)?;
-        } else if path.file_name().is_some_and(|n| n == "pet.json") {
-            result.push(path);
-        }
-    }
-    Ok(())
-}
-pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
-    fs::create_dir_all(destination)?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let stage = Stage(destination.join(format!(".import-{}-{stamp}", std::process::id())));
-    fs::create_dir(&stage.0)?;
-    let manifest = if source
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("zip"))
-    {
-        let mut archive = zip::ZipArchive::new(File::open(source)?)?;
-        if archive.len() > 64 {
-            return Err("The ZIP contains too many files".into());
-        }
-        let mut total = 0;
-        for i in 0..archive.len() {
-            let file = archive.by_index(i)?;
-            let relative = file.enclosed_name().ok_or("Unsafe ZIP path")?.to_owned();
-            if file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-                return Err("ZIP symlinks are not supported".into());
-            }
-            total += file.size();
-            if file.size() > MAX_FILE || total > 32 * 1024 * 1024 {
-                return Err("The pet package is too large".into());
-            }
-            let path = stage.0.join("unpacked").join(relative);
-            if file.is_dir() {
-                fs::create_dir_all(&path)?;
-            } else {
-                fs::create_dir_all(path.parent().ok_or("Invalid ZIP path")?)?;
-                let written =
-                    std::io::copy(&mut file.take(MAX_FILE + 1), &mut File::create(&path)?)?;
-                if written > MAX_FILE {
-                    return Err("The pet file is too large".into());
-                }
-            }
-        }
-        let mut found = vec![];
-        manifests(&stage.0.join("unpacked"), 0, &mut found)?;
-        if found.len() != 1 {
-            return Err("Choose a ZIP containing exactly one pet.json".into());
-        }
-        found.remove(0)
-    } else if source.is_dir() {
-        source.join("pet.json")
-    } else {
-        source.to_owned()
-    };
-    let pet = read_manifest(&manifest, "Imported")?;
-    Sprite::load(&pet, 72)?;
-    let mut value: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
-    let ext = pet
-        .image
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| e.len() < 8)
-        .unwrap_or("png");
-    let file = format!("spritesheet.{ext}");
-    fs::copy(&pet.image, stage.0.join(&file))?;
-    value["spritesheetPath"] = json!(file);
-    value["grid"] = json!({"cols":pet.columns,"rows":pet.rows});
-    fs::write(stage.0.join("pet.json"), serde_json::to_vec_pretty(&value)?)?;
-    let _ = fs::remove_dir_all(stage.0.join("unpacked"));
-    let id = value["id"]
-        .as_str()
-        .or_else(|| value["slug"].as_str())
-        .unwrap_or("pet")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(40)
-        .collect::<String>();
-    let final_dir = destination.join(format!("{id}-{stamp}"));
-    fs::rename(&stage.0, &final_dir)?;
-    read_manifest(&final_dir.join("pet.json"), "Imported")
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gtk::gdk_pixbuf::Colorspace;
+    use serde_json::json;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    struct Stage(PathBuf);
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    use std::fs::File;
     use std::io::Write;
     fn fixture() -> Stage {
         let dir = Stage(std::env::temp_dir().join(format!(

@@ -2,6 +2,8 @@
 // Loaded lazily, so it never ships in the desktop bundle's startup path.
 
 import strings from "./mock-strings.json";
+import defaultSheet from "../src-tauri/icons/64x64.png";
+import claudeSheet from "../src-tauri/core/tests/fixtures/claude-pet.png";
 import type { HudView, Task, TaskCard } from "./api";
 
 const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
@@ -71,26 +73,17 @@ function hud(): HudView {
   };
 }
 
-async function fakeSheet(): Promise<ArrayBuffer> {
-  const cw = 192, ch = 208;
-  const c = new OffscreenCanvas(cw * 8, ch * 9);
-  const g = c.getContext("2d")!;
-  for (let row = 0; row < 9; row++)
-    for (let col = 0; col < 6; col++) {
-      const x = col * cw + cw / 2, y = row * ch + ch / 2 + Math.sin(col) * 8;
-      g.fillStyle = "#38BDF8";
-      g.beginPath();
-      g.ellipse(x, y + 20, 70, 60, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = "#0F0F10";
-      g.beginPath();
-      g.arc(x - 22, y + 8, 8, 0, Math.PI * 2);
-      g.arc(x + 22, y + 8, 8, 0, Math.PI * 2);
-      g.fill();
-    }
-  return (await c.convertToBlob()).arrayBuffer();
-}
-
+const catalog = [
+ {id:"default",name:"Anchor",source:"Default",version:1,columns:1,rows:1,claude_layout:false},
+ {id:"codex:fixture",name:"Codex fixture",source:"Codex",version:1,columns:9,rows:8,claude_layout:true},
+ {id:"claude:fixture",name:"Claude fixture",source:"Claude",version:1,columns:9,rows:8,claude_layout:true},
+];
+let selectedPet=params.get("pet")==="none"?"none":"default";
+const sessions=[
+ {id:"thr_abc123",source:"BB",title:"OJS 3.4 upgrade",status:"running",action:"Checking migration results",observed:Date.now()/1000},
+ {id:"codex:fixture",source:"Codex",title:"Review payment callback",status:"waiting",action:"Needs approval",observed:Date.now()/1000},
+ {id:"claude:fixture",source:"Claude",title:"Update desktop layout",status:"idle",action:"Updated activity tray",observed:Date.now()/1000},
+];
 const listeners: Record<string, ((p: unknown) => void)[]> = {};
 export function listen(event: string, handler: (p: unknown) => void) {
   (listeners[event] ??= []).push(handler);
@@ -130,18 +123,12 @@ export async function invoke(cmd: string, args: Record<string, unknown>): Promis
         version: "0.3.0",
         windows: true,
       };
-    case "pet_init":
-      return {
-        state: "running",
-        running: [
-          { key: "run:thr_abc123", kind: "running", title: "OJS 3.4 upgrade", subtitle: ID ? "BB berjalan · klik untuk buka" : "BB running · click to open", dismissible: false, opens_bb: true, thread_id: "thr_abc123" },
-          { key: "done:thr_def456", kind: "done", title: "Payment plugin callback", subtitle: ID ? "BB selesai · klik untuk buka" : "BB finished · click to open", dismissible: true, opens_bb: true, thread_id: "thr_def456" },
-        ],
-        pet: { id: "blob", name: "Blob", version: 1 },
-        pets: [{ id: "blob", name: "Blob", current: true }],
-      };
-    case "pet_sheet":
-      return fakeSheet();
+    case "activity_sessions": return sessions;
+    case "pet_init": return {pet:catalog.find(p=>p.id===selectedPet)??null,pets:catalog.map(p=>({...p,current:p.id===selectedPet})),size:72};
+    case "pet_sheet": return fetch(args.id==="default"?defaultSheet:claudeSheet).then(response=>response.arrayBuffer());
+    case "select_pet": selectedPet=String(args.id); return undefined;
+    case "import_pet": return "default";
+    case "setup_claude_hooks": return true;
     case "copy_markdown":
       return strings[lang]["queue.copied"];
     case "export_markdown":

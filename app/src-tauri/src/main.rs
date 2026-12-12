@@ -63,9 +63,13 @@ fn main() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Controller::new(store))
         .manage(Mutex::new(Hotkeys::default()))
         .invoke_handler(tauri::generate_handler![
@@ -101,6 +105,9 @@ fn main() {
             commands::settings_view,
             commands::save_settings,
             commands::pet_init,
+            commands::activity_sessions,
+            commands::import_pet,
+            commands::setup_claude_hooks,
             commands::pet_sheet,
             commands::select_pet,
             commands::pet_hide,
@@ -117,7 +124,11 @@ fn main() {
                 };
                 if window.is_visible().unwrap_or(false) {
                     let p = windows::logical_pos(window, pos);
-                    window.app_handle().state::<Controller>().lock().queue_position(key, p.x, p.y);
+                    window
+                        .app_handle()
+                        .state::<Controller>()
+                        .lock()
+                        .queue_position(key, p.x, p.y);
                 }
             }
             WindowEvent::CloseRequested { api, .. } if window.label() == "hud" => {
@@ -142,7 +153,9 @@ fn main() {
                     inner.store.get_bool_setting("autostart"),
                 )
             };
-            windows::open(&handle, "hud", &[], Some(hud_pos));
+            if !pet_on {
+                windows::open(&handle, "hud", &[], Some(hud_pos));
+            }
             if pet_on {
                 windows::open(&handle, "pet", &[], Some(pet_pos));
                 handle.state::<Controller>().lock().pet_visible = true;
@@ -158,12 +171,35 @@ fn main() {
                 tick_handle.state::<Controller>().tick(&tick_handle);
             });
 
+            // Shared, bounded local readers for BB, Codex, and Claude activity.
+            let activity_handle = handle.clone();
+            std::thread::spawn(move || {
+                let mut collector = focus_anchor_core::activity::Collector::default();
+                loop {
+                    let sessions = collector.collect();
+                    let ctl = activity_handle.state::<Controller>();
+                    let changed = {
+                        let mut current = ctl.activity.lock().unwrap_or_else(|e| e.into_inner());
+                        let changed = !focus_anchor_core::activity::same_display(&current, &sessions);
+                        *current = sessions.clone();
+                        changed
+                    };
+                    if changed {
+                        let _ = activity_handle.emit("fa://activity", &sessions);
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            });
             // BB bridge watcher.
             let bb_handle = handle.clone();
             std::thread::spawn(move || {
                 let mut watcher = bb_io::BridgeWatcher::new();
                 loop {
-                    let enabled = bb_handle.state::<Controller>().lock().store.get_bool_setting("bb_monitor_enabled");
+                    let enabled = bb_handle
+                        .state::<Controller>()
+                        .lock()
+                        .store
+                        .get_bool_setting("bb_monitor_enabled");
                     if enabled {
                         if let Some(snap) = watcher.poll() {
                             bb_handle.state::<Controller>().handle_snapshot(&bb_handle, snap);
@@ -189,13 +225,15 @@ fn dispatch_action(app: &AppHandle, action: Option<cli::Action>) {
         Some(cli::Action::Capture) => vec![Effect::Open("capture", vec![])],
         Some(cli::Action::Sela) => vec![Effect::Open("capture", vec![("sela", "1".into())])],
         Some(cli::Action::Queue) => vec![Effect::Open("queue", vec![])],
+        Some(cli::Action::Pets) => vec![Effect::Open("pets", vec![])],
+        Some(cli::Action::Activity) => vec![Effect::Open("activity", vec![])],
         Some(cli::Action::Quit) => {
             app.exit(0);
             return;
         }
         Some(cli::Action::Show) | None => {
-            if let Some(hud) = app.get_webview_window("hud") {
-                let _ = hud.show();
+            if let Some(window) = app.get_webview_window("pet").or_else(|| app.get_webview_window("hud")) {
+                let _ = window.show();
             }
             return;
         }
@@ -287,7 +325,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             dispatch_action(app, Some(action));
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 dispatch_action(tray.app_handle(), Some(cli::Action::Show));
             }
         });
@@ -305,8 +348,11 @@ fn register_hotkeys(app: &AppHandle, combo: &str) {
     let mut ids = Hotkeys::default();
     let combo = combo.trim();
     if !combo.is_empty() {
-        let sela_combo =
-            if combo.to_lowercase().contains("shift") { combo.to_string() } else { format!("Shift+{combo}") };
+        let sela_combo = if combo.to_lowercase().contains("shift") {
+            combo.to_string()
+        } else {
+            format!("Shift+{combo}")
+        };
         let mut failed = false;
         for (text, slot) in [(combo.to_string(), 0), (sela_combo, 1)] {
             let parsed = text.parse::<Shortcut>().ok().map(|sc| (sc.id(), sc));

@@ -10,6 +10,8 @@ pub enum Action {
     Capture,
     Sela,
     Queue,
+    Pets,
+    Activity,
     Show,
     Quit,
 }
@@ -26,6 +28,10 @@ USAGE: focus-anchor [FLAG]
   --capture         open the quick-capture popup
   --sela            open the urgent interrupt (Sela) popup
   --queue           open the queue window
+  --pets            choose or import a pet
+  --agents          open the activity list
+  --list-pets       list available packages
+  --import-pet PATH import a local pet package
   --status          print the active #1 task
   --week            print this week's completed tasks as Markdown
   --lang auto|en|id language for --status / --week
@@ -40,6 +46,8 @@ pub fn action_from_args<'a>(args: impl Iterator<Item = &'a str>) -> Option<Actio
             "--capture" => Some(Action::Capture),
             "--sela" => Some(Action::Sela),
             "--queue" => Some(Action::Queue),
+            "--pets" => Some(Action::Pets),
+            "--agents" => Some(Action::Activity),
             "--quit" => Some(Action::Quit),
             "--show" => Some(Action::Show),
             _ => action,
@@ -59,9 +67,48 @@ fn attach_console() {
 
 pub fn handle() -> Outcome {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(event) = args
+        .iter()
+        .position(|a| a == "--emit-claude")
+        .and_then(|i| args.get(i + 1))
+    {
+        let _ = focus_anchor_core::hooks::emit(event);
+        return Outcome::Exit(0);
+    }
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let lang = args.iter().position(|a| a == "--lang").and_then(|i| args.get(i + 1)).cloned();
+    let lang = args
+        .iter()
+        .position(|a| a == "--lang")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
 
+    if has("--list-pets") {
+        attach_console();
+        for pet in focus_anchor_core::pets::discover_pets(None) {
+            println!("{}\t{}\t{}", pet.source, pet.display_name, pet.id);
+        }
+        return Outcome::Exit(0);
+    }
+    if let Some(index) = args.iter().position(|a| a == "--import-pet") {
+        attach_console();
+        let Some(path) = args.get(index + 1) else {
+            eprintln!("Specify a pet package path");
+            return Outcome::Exit(1);
+        };
+        return match focus_anchor_core::petpacks::import(
+            std::path::Path::new(path),
+            &focus_anchor_core::paths::data_dir().join("pets"),
+        ) {
+            Ok(pet) => {
+                println!("Imported {}", pet.name);
+                Outcome::Exit(0)
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                Outcome::Exit(1)
+            }
+        };
+    }
     if has("--help") || has("-h") {
         attach_console();
         print!("{HELP}");
@@ -93,11 +140,18 @@ pub fn handle() -> Outcome {
         } else {
             match store.get_active_task() {
                 Ok(Some(t)) => {
-                    let step = if t.next_step.is_empty() { String::new() } else { format!(" -> {}", t.next_step) };
+                    let step = if t.next_step.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" -> {}", t.next_step)
+                    };
                     let n = store.list_tasks("today").map(|v| v.len()).unwrap_or(0).to_string();
                     println!(
                         "{}",
-                        tr("cli.status", &[("kind", &t.kind), ("title", &t.title), ("step", &step), ("n", &n)])
+                        tr(
+                            "cli.status",
+                            &[("kind", &t.kind), ("title", &t.title), ("step", &step), ("n", &n)]
+                        )
                     );
                 }
                 _ => println!("{}", tr("cli.no_active", &[])),

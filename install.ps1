@@ -4,7 +4,7 @@ param([string]$Installer)
 $ErrorActionPreference = 'Stop'
 if (-not $Installer) {
     $release = Invoke-RestMethod 'https://api.github.com/repos/siluthfi/focus-anchor/releases/latest'
-    $asset = $release.assets | Where-Object { $_.name -match '_x64-setup\.exe$' } | Select-Object -First 1
+    $asset = $release.assets | Where-Object { $_.name -match '(_x64|windows-x86_64)-setup\.exe$' } | Select-Object -First 1
     if (-not $asset) { throw 'No Windows installer in the latest release. Download one from https://github.com/siluthfi/focus-anchor/releases' }
     $Installer = Join-Path ([IO.Path]::GetTempPath()) $asset.name
     Invoke-WebRequest $asset.browser_download_url -OutFile $Installer -UseBasicParsing

@@ -13,3 +13,7 @@ pub mod store;
 
 pub use guard::{DetourGuard, GuardConfig, GuardState, GuardTick, WindowInfo};
 pub use store::{Store, Subtask, Task, TaskThreadLink};
+
+pub mod activity;
+pub mod hooks;
+pub mod petpacks;

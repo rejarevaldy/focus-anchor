@@ -1,3 +1,3 @@
-"""Focus Anchor — single-task HUD, context stack, and X11 detour guard."""
+"""Focus Anchor — single-task HUD, interrupt stack, and detour guard for Windows and Linux."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

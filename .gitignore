@@ -5,3 +5,14 @@ __pycache__/
 *.sock
 .DS_Store
 *.zip
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Tauri app
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/

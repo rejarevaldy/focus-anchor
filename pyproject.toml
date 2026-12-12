@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "focus-anchor"
+dynamic = ["version"]
+description = "Single-task HUD, interrupt stack and detour guard for developers (Windows & Linux)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["PySide6-Essentials>=6.5"]
+
+[project.scripts]
+focus-anchor = "focus_anchor.cli:main"
+
+[project.gui-scripts]
+focus-anchor-gui = "focus_anchor.cli:gui_main"
+
+[tool.setuptools]
+packages = ["focus_anchor", "focus_anchor.qt", "focus_anchor.winsys"]
+
+[tool.setuptools.dynamic]
+version = { attr = "focus_anchor.__version__" }

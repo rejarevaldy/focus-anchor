@@ -1,0 +1,18 @@
+[package]
+name = "focus-anchor-core"
+version = "0.3.0"
+edition = "2021"
+description = "Focus Anchor core: task store, detour guard, BB bridge parsing, i18n (no GUI)"
+license = "MIT"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Globalization"] }
+
+[dev-dependencies]
+tempfile = "3"

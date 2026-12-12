@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from .paths import cache_dir, config_dir
+
 
 @dataclass(frozen=True)
 class BBThreadSummary:
@@ -36,73 +38,99 @@ def default_bridge_path() -> Path:
     env_path = os.environ.get("FOCUS_ANCHOR_BB_STATE")
     if env_path:
         return Path(env_path)
-    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return cache_dir / "focus-anchor-bb.json"
+    return cache_dir() / "focus-anchor-bb.json"
 
 
 def default_open_config_path() -> Path:
-    config_dir = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return config_dir / "focus-anchor" / "bb-open.json"
+    return config_dir() / "bb-open.json"
+
+
+def _plugin_endpoint(route: str) -> Optional[tuple[str, str, str]]:
+    """Return (endpoint, token, ssh_host) for a Focus Anchor plugin route, or None if unconfigured."""
+    cfg_path = default_open_config_path()
+    bridge_path = default_bridge_path()
+    if not cfg_path.is_file():
+        return None
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        token = str(cfg.get("token") or "").strip()
+        ssh_host = str(cfg.get("sshHost") or "").strip()
+        base_url = str(cfg.get("baseUrl") or "").rstrip("/")
+        if not token:
+            return None
+        if not base_url and bridge_path.is_file():
+            bridge = json.loads(bridge_path.read_text(encoding="utf-8"))
+            base_url = str(bridge.get("loopbackBaseUrl") or "").rstrip("/")
+        if not base_url:
+            return None
+    except (OSError, ValueError):
+        return None
+    return f"{base_url}/api/v1/plugins/focus-anchor/http/{route}", token, ssh_host
+
+
+def _post_plugin(endpoint: str, token: str, ssh_host: str, payload: dict, timeout: float) -> str:
+    """POST JSON to the plugin. Direct HTTP when reachable, else curl over SSH on the BB host.
+
+    The token is never placed on a command line: urllib sends it as a header, and the SSH path
+    feeds it to `curl -K -` over stdin.
+    """
+    body = json.dumps(payload)
+    if not ssh_host:
+        req = urllib.request.Request(
+            endpoint,
+            data=body.encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json", "x-bb-plugin-token": token},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - local/bb URL
+                return resp.read().decode("utf-8", errors="replace")
+        except (OSError, urllib.error.URLError, ValueError):
+            return ""
+    escaped = body.replace("\\", "\\\\").replace('"', '\\"')
+    curl_cfg = (
+        f'url = "{endpoint}"\n'
+        f'request = "POST"\n'
+        f'header = "Content-Type: application/json"\n'
+        f'header = "x-bb-plugin-token: {token}"\n'
+        f'data = "{escaped}"\n'
+    )
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", ssh_host, f"curl -sS -m {int(timeout)} -K -"]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=curl_cfg,
+            text=True,
+            capture_output=True,
+            timeout=timeout + 4.0,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
 
 
 def open_bb_thread(thread_id: str) -> None:
     """Ask the Focus Anchor BB plugin to open a specific thread in the active BB client."""
     if not thread_id or not re.match(r"^thr_[a-zA-Z0-9_-]+$", thread_id):
         return
-    cfg_path = default_open_config_path()
-    bridge_path = default_bridge_path()
-    if not cfg_path.is_file():
+    target = _plugin_endpoint("open")
+    if target is None:
         return
-    try:
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        token = str(cfg.get("token") or "").strip()
-        ssh_host = str(cfg.get("sshHost") or "").strip()
-        if not token:
-            return
-        loopback = ""
-        if bridge_path.is_file():
-            bridge = json.loads(bridge_path.read_text(encoding="utf-8"))
-            loopback = str(bridge.get("loopbackBaseUrl") or "").rstrip("/")
-        if not loopback:
-            return
-        endpoint = f"{loopback}/api/v1/plugins/focus-anchor/http/open"
-    except (OSError, ValueError):
-        return
-
-    def _send() -> None:
-        # Pass header & body via curl -K - on stdin so token never appears in argv/ps
-        curl_cfg = (
-            f'url = "{endpoint}"\n'
-            f'request = "POST"\n'
-            f'header = "Content-Type: application/json"\n'
-            f'header = "x-bb-plugin-token: {token}"\n'
-            f'data = "{{\\"threadId\\":\\"{thread_id}\\"}}"\n'
-        )
-        cmd = (
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", ssh_host, "curl -sS -m 5 -K -"]
-            if ssh_host
-            else ["curl", "-sS", "-m", "5", "-K", "-"]
-        )
-        try:
-            subprocess.run(
-                cmd,
-                input=curl_cfg,
-                text=True,
-                capture_output=True,
-                timeout=8.0,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-    threading.Thread(target=_send, daemon=True).start()
+    endpoint, token, ssh_host = target
+    threading.Thread(
+        target=_post_plugin,
+        args=(endpoint, token, ssh_host, {"threadId": thread_id}, 5.0),
+        daemon=True,
+    ).start()
 
 
 def resolve_bb_thread_titles(
     thread_ids: list[str],
     on_resolved: Callable[[dict[str, str]], None],
 ) -> None:
-    """Resolve real BB thread titles for arbitrary thread IDs via the Focus Anchor plugin /resolve route."""
+    """Resolve real BB thread titles for arbitrary thread IDs via the plugin /resolve route."""
     clean_ids = [
         tid.strip()
         for tid in thread_ids
@@ -110,65 +138,27 @@ def resolve_bb_thread_titles(
     ][:50]
     if not clean_ids:
         return
-
-    cfg_path = default_open_config_path()
-    bridge_path = default_bridge_path()
-    if not cfg_path.is_file():
+    target = _plugin_endpoint("resolve")
+    if target is None:
         return
-    try:
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        token = str(cfg.get("token") or "").strip()
-        ssh_host = str(cfg.get("sshHost") or "").strip()
-        if not token:
-            return
-        loopback = ""
-        if bridge_path.is_file():
-            bridge = json.loads(bridge_path.read_text(encoding="utf-8"))
-            loopback = str(bridge.get("loopbackBaseUrl") or "").rstrip("/")
-        if not loopback:
-            return
-        endpoint = f"{loopback}/api/v1/plugins/focus-anchor/http/resolve"
-    except (OSError, ValueError):
-        return
+    endpoint, token, ssh_host = target
 
     def _run() -> None:
-        payload_json = json.dumps({"threadIds": clean_ids})
-        escaped = payload_json.replace("\\", "\\\\").replace('"', '\\"')
-        curl_cfg = (
-            f'url = "{endpoint}"\n'
-            f'request = "POST"\n'
-            f'header = "Content-Type: application/json"\n'
-            f'header = "x-bb-plugin-token: {token}"\n'
-            f'data = "{escaped}"\n'
-        )
-        cmd = (
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", ssh_host, "curl -sS -m 6 -K -"]
-            if ssh_host
-            else ["curl", "-sS", "-m", "6", "-K", "-"]
-        )
+        raw = _post_plugin(endpoint, token, ssh_host, {"threadIds": clean_ids}, 6.0)
+        if not raw.strip():
+            return
         try:
-            proc = subprocess.run(
-                cmd,
-                input=curl_cfg,
-                text=True,
-                capture_output=True,
-                timeout=10.0,
-                check=False,
-            )
-            if proc.returncode != 0 or not proc.stdout.strip():
-                return
-            resp = json.loads(proc.stdout)
-            threads = resp.get("threads") or []
-            resolved: dict[str, str] = {}
-            for item in threads:
-                tid = str(item.get("id") or "")
-                title = str(item.get("title") or "").strip()
-                if tid and title and title != tid:
-                    resolved[tid] = title
-            if resolved:
-                on_resolved(resolved)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
+            resp = json.loads(raw)
+        except ValueError:
+            return
+        resolved: dict[str, str] = {}
+        for item in resp.get("threads") or []:
+            tid = str(item.get("id") or "")
+            title = str(item.get("title") or "").strip()
+            if tid and title and title != tid:
+                resolved[tid] = title
+        if resolved:
+            on_resolved(resolved)
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -341,39 +331,3 @@ class BBMonitor:
             return self._tracker.update_from_bridge(payload)
         except (OSError, ValueError):
             return None
-
-
-_HEX_RE = re.compile(r"0x[0-9a-fA-F]+")
-
-
-def find_bb_window_id() -> Optional[int]:
-    """Find an open GetBB Desktop window (or BB browser tab) on X11."""
-    try:
-        root_out = subprocess.run(
-            ["xprop", "-root", "_NET_CLIENT_LIST"],
-            capture_output=True,
-            text=True,
-            timeout=1.5,
-            check=False,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-    browser_fallback: Optional[int] = None
-    for hex_id in _HEX_RE.findall(root_out):
-        try:
-            info = subprocess.run(
-                ["xprop", "-id", hex_id, "WM_CLASS", "_NET_WM_NAME"],
-                capture_output=True,
-                text=True,
-                timeout=1.0,
-                check=False,
-            ).stdout.lower()
-        except (OSError, subprocess.SubprocessError):
-            continue
-        win_id = int(hex_id, 16)
-        if "bb-desktop" in info:
-            return win_id
-        if browser_fallback is None and ("getbb.app" in info or "bb —" in info):
-            browser_fallback = win_id
-    return browser_fallback

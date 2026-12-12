@@ -9,8 +9,8 @@ from pathlib import Path
 from focus_anchor.bb_monitor import BBStateTracker, BBThreadSummary
 from focus_anchor.db import TaskStore
 from focus_anchor.guard import DetourGuard, GuardConfig
-from focus_anchor.pet import discover_pets
-from focus_anchor.x11 import WindowInfo
+from focus_anchor.pets import discover_pets
+from focus_anchor.winsys.base import WindowInfo
 
 
 class TestTaskStore(unittest.TestCase):
@@ -63,7 +63,7 @@ class TestTaskStore(unittest.TestCase):
         t2 = self.store.add_task("Update plugin advanced", kind="major", next_step="Rilis v2.1")
         self.store.complete_task(t1.id)
         self.store.complete_task(t2.id)
-        md = self.store.format_completed_markdown(scope="week")
+        md = self.store.format_completed_markdown(scope="week", lang="id")
         self.assertIn("Total selesai: **2 task**", md)
         self.assertIn("Push health monitoring ke staging", md)
         self.assertIn("Update plugin advanced", md)
@@ -86,7 +86,7 @@ class TestTaskStore(unittest.TestCase):
         self.assertEqual(found.id, task.id)
 
         self.store.complete_task(task.id)
-        md = self.store.format_completed_markdown(scope="week")
+        md = self.store.format_completed_markdown(scope="week", lang="id")
         self.assertIn("thr_aaa111", md)
         self.assertIn("thr_bbb222", md)
 
@@ -102,6 +102,17 @@ class TestTaskStore(unittest.TestCase):
         titles = {l.thread_id: l.thread_title for l in self.store.list_task_threads(task.id)}
         self.assertEqual(titles["thr_tgg834ynpy"], "Dokumentasi API Bangau Mail")
 
+    def test_noop_title_update_does_not_hold_write_lock(self) -> None:
+        import sqlite3
+
+        self.store.update_thread_titles({"thr_missing": "Some title"})
+        other = sqlite3.connect(str(self.store.db_path), timeout=0.2)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+        finally:
+            other.close()
+
     def test_subtasks_crud_and_markdown_export(self) -> None:
         task = self.store.add_task("OJT Plus Pop Up", kind="support")
         s1 = self.store.add_subtask(task.id, "Cek z-index modal")
@@ -113,7 +124,7 @@ class TestTaskStore(unittest.TestCase):
         self.assertTrue(toggled.is_done)
 
         self.store.complete_task(task.id)
-        md = self.store.format_completed_markdown(scope="week")
+        md = self.store.format_completed_markdown(scope="week", lang="id")
         self.assertIn("- [x] Cek z-index modal", md)
         self.assertIn("- [ ] Tes di tema Noble", md)
 
@@ -131,7 +142,7 @@ class TestTaskStore(unittest.TestCase):
         self.assertIsNotNone(updated)
         self.assertEqual(updated.description, "Sudah cek rate limit, lanjut patch UI")
         self.store.complete_task(t.id)
-        md = self.store.format_completed_markdown(scope="week")
+        md = self.store.format_completed_markdown(scope="week", lang="id")
         self.assertIn("Deskripsi: Sudah cek rate limit, lanjut patch UI", md)
 
     def test_done_notes_problem_solution_action_and_export(self) -> None:
@@ -147,7 +158,7 @@ class TestTaskStore(unittest.TestCase):
         )
         self.assertIsNotNone(updated)
         self.assertEqual(updated.done_problem, "File cache corrupt saat concurrent write")
-        md = self.store.format_completed_markdown(scope="week")
+        md = self.store.format_completed_markdown(scope="week", lang="id")
         self.assertIn("Permasalahan: File cache corrupt saat concurrent write", md)
         self.assertIn("Solusi: Pakai atomic rename saat menulis cache", md)
         self.assertIn("Action: Patch plugin ojtBlazingCache v34 dan deploy staging", md)
@@ -235,10 +246,16 @@ class TestBBMonitorAndPets(unittest.TestCase):
         self.assertEqual([t.id for t in s1.recent_finished], ["thr_1"])
 
     def test_discover_local_codex_pets(self) -> None:
-        from focus_anchor.pet import SpriteSheetFrames
-
         pets = discover_pets()
-        self.assertGreaterEqual(len(pets), 1)
+        if not pets:
+            self.skipTest("no Codex pets installed in ~/.codex/pets")
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            from focus_anchor.qt.pet import SpriteSheetFrames
+        except ImportError:
+            self.skipTest("PySide6 not installed")
+        _app = QGuiApplication.instance() or QGuiApplication([])  # noqa: F841 - QPixmap needs an app
         for p in pets:
             self.assertTrue(p.spritesheet_path.is_file())
             sf = SpriteSheetFrames(p.spritesheet_path, sprite_version=p.sprite_version)
@@ -246,7 +263,6 @@ class TestBBMonitorAndPets(unittest.TestCase):
             self.assertEqual(sf.cell_width, 192)
             self.assertEqual(sf.cell_height, 208)
             self.assertGreaterEqual(len(sf.get_frames("idle")), 1)
-
 
 if __name__ == "__main__":
     unittest.main()

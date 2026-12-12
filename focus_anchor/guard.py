@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from .x11 import WindowInfo
+from .winsys.base import WindowInfo
 
 
 @dataclass(frozen=True)

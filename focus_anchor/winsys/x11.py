@@ -1,4 +1,4 @@
-"""Zero-dependency X11 active window inspection and EWMH window activation."""
+"""Zero-dependency X11 backend: active window inspection and EWMH window activation."""
 
 from __future__ import annotations
 
@@ -6,25 +6,9 @@ import ctypes
 import ctypes.util
 import re
 import subprocess
-from dataclasses import dataclass
 from typing import Optional
 
-
-@dataclass(frozen=True)
-class WindowInfo:
-    window_id: int
-    wm_class: str
-    title: str
-
-    @property
-    def searchable_text(self) -> str:
-        return f"{self.wm_class} {self.title}".lower()
-
-    @property
-    def short_label(self) -> str:
-        if self.title:
-            return self.title[:48] + ("…" if len(self.title) > 48 else "")
-        return self.wm_class or hex(self.window_id)
+from .base import WindowInfo
 
 
 _HEX_RE = re.compile(r"0x[0-9a-fA-F]+")
@@ -157,3 +141,21 @@ def activate_window(window_id: int) -> bool:
             x11.XCloseDisplay(dpy)
     except OSError:
         return False
+
+
+def list_windows() -> list[WindowInfo]:
+    """Return all managed top-level windows (EWMH _NET_CLIENT_LIST)."""
+    root_out = _run_xprop(["-root", "_NET_CLIENT_LIST"])
+    out: list[WindowInfo] = []
+    for hex_id in _HEX_RE.findall(root_out):
+        info = _run_xprop(["-id", hex_id, "WM_CLASS", "_NET_WM_NAME"])
+        wm_class = ""
+        title = ""
+        for line in info.splitlines():
+            parts = _QUOTED_RE.findall(line)
+            if line.startswith("WM_CLASS("):
+                wm_class = " ".join(parts)
+            elif line.startswith("_NET_WM_NAME(") and parts:
+                title = bytes(parts[0], "utf-8").decode("unicode_escape", errors="replace")
+        out.append(WindowInfo(window_id=int(hex_id, 16), wm_class=wm_class, title=title))
+    return out

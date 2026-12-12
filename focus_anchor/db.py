@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+
+from .i18n import tr
+from .paths import data_dir
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "timebox_minutes": "25",
@@ -23,6 +27,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "pet_id": "nezukocoder",
     "bb_monitor_enabled": "1",
     "max_active_today": "3",
+    "language": "auto",
+    "capture_hotkey": "Ctrl+Alt+T" if sys.platform == "win32" else "",
+    "hud_pos": "",
+    "hud_compact": "0",
+    "pet_pos": "",
 }
 
 
@@ -77,16 +86,19 @@ def default_db_path() -> Path:
     env_path = os.environ.get("FOCUS_ANCHOR_DB")
     if env_path:
         return Path(env_path)
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "focus-anchor" / "data.db"
+    return data_dir() / "data.db"
 
 
 class TaskStore:
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or default_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=5.0)
         self.conn.row_factory = sqlite3.Row
+        try:  # readers (CLI) never block the running UI and vice versa
+            self.conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            pass
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -308,29 +320,38 @@ class TaskStore:
         ref = now or datetime.now()
         return ref.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    def format_completed_markdown(self, scope: str = "week", now: Optional[datetime] = None) -> str:
+    def format_completed_markdown(
+        self,
+        scope: str = "week",
+        now: Optional[datetime] = None,
+        lang: Optional[str] = None,
+    ) -> str:
+        """Render completed tasks as Markdown. `lang` defaults to the active UI language."""
         ref = now or datetime.now()
         if scope == "today":
             since = self.start_of_today(ref)
-            heading = f"# Catatan Selesai — Hari Ini ({ref.strftime('%Y-%m-%d')})"
+            heading = tr("md.heading_today", lang, date=ref.strftime("%Y-%m-%d"))
         elif scope == "all":
             since = None
-            heading = "# Catatan Selesai — Semua Riwayat"
+            heading = tr("md.heading_all", lang)
         else:
             since = self.start_of_week(ref)
             iso_year, iso_week, _ = ref.isocalendar()
-            heading = f"# Catatan Selesai — Minggu Ini ({iso_year}-W{iso_week:02d})"
+            heading = tr("md.heading_week", lang, week=f"{iso_year}-W{iso_week:02d}")
 
         tasks = self.list_completed_since(since)
         if not tasks:
-            return f"{heading}\n\n_(Belum ada task yang selesai pada periode ini.)_\n"
+            return f"{heading}\n\n_{tr('md.empty', lang)}_\n"
 
         grouped: dict[str, list[Task]] = {}
         for t in tasks:
-            day_key = (t.completed_at or "")[:10] or "Tanpa tanggal"
+            day_key = (t.completed_at or "")[:10] or tr("md.no_date", lang)
             grouped.setdefault(day_key, []).append(t)
 
-        lines = [heading, f"\nTotal selesai: **{len(tasks)} task**\n"]
+        def one_line(text: str) -> str:
+            return " ".join(text.splitlines())
+
+        lines = [heading, f"\n{tr('md.total', lang, n=len(tasks))}\n"]
         for day_key, items in grouped.items():
             lines.append(f"## {day_key} ({len(items)})")
             for t in items:
@@ -340,18 +361,17 @@ class TaskStore:
                 time_part = f" `{hhmm}`" if hhmm else ""
                 lines.append(f"- [x] **[{tag}]** {t.title}{note}{time_part}")
                 if t.description:
-                    desc_one_line = " ".join(t.description.splitlines())
-                    lines.append(f"  - Deskripsi: {desc_one_line}")
+                    lines.append(f"  - {tr('md.description', lang)}: {one_line(t.description)}")
                 if t.done_problem:
-                    lines.append(f"  - Permasalahan: {' '.join(t.done_problem.splitlines())}")
+                    lines.append(f"  - {tr('notes.problem', lang)}: {one_line(t.done_problem)}")
                 if t.done_solution:
-                    lines.append(f"  - Solusi: {' '.join(t.done_solution.splitlines())}")
+                    lines.append(f"  - {tr('notes.solution', lang)}: {one_line(t.done_solution)}")
                 if t.done_action:
-                    lines.append(f"  - Action: {' '.join(t.done_action.splitlines())}")
+                    lines.append(f"  - {tr('notes.action', lang)}: {one_line(t.done_action)}")
                 links = self.list_task_threads(t.id)
                 if links:
                     refs = ", ".join(f"{lk.thread_title} (`{lk.thread_id}`)" for lk in links)
-                    lines.append(f"  - Thread BB: {refs}")
+                    lines.append(f"  - {tr('md.threads', lang)}: {refs}")
                 subs = self.list_subtasks(t.id)
                 for st in subs:
                     mark = "x" if st.is_done else " "
@@ -591,8 +611,9 @@ class TaskStore:
                 (clean, tid, clean),
             )
             changed += cur.rowcount
-        if changed:
-            self.conn.commit()
+        # Always commit: even a 0-row UPDATE opens an implicit transaction, and leaving it
+        # open keeps the write lock so `focus-anchor --status/--week` would hit "database is locked".
+        self.conn.commit()
         return changed
 
     def _normalize_positions(self, bucket: str = "today") -> None:

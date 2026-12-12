@@ -18,7 +18,7 @@ type PublishedThread = {
 const TARGET_HOST_NAME = (process.env.FOCUS_ANCHOR_HOST_NAME ?? "").trim().toLowerCase();
 const TARGET_PATH =
   (process.env.FOCUS_ANCHOR_STATE_PATH ?? "").trim() ||
-  `${process.env.HOME ?? "/tmp"}/.cache/focus-anchor-bb.json`;
+  `${(process.env.HOME ?? process.env.USERPROFILE ?? "/tmp").replace(/\\/g, "/")}/.cache/focus-anchor-bb.json`;
 const MAX_RECENT = 8;
 
 function toPublished(thread: ThreadDTO, status: "active" | "idle" | "error"): PublishedThread {

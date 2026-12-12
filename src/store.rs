@@ -215,7 +215,7 @@ impl Store {
         interrupt: bool,
     ) -> Result<i64> {
         if title.trim().is_empty() {
-            return Err("Judul task belum diisi".into());
+            return Err("Enter a task title".into());
         }
         let previous = self.active()?;
         let bucket = if interrupt || bucket != "inbox" {
@@ -255,7 +255,7 @@ impl Store {
         due: &str,
     ) -> Result<()> {
         if title.trim().is_empty() {
-            return Err("Judul task belum diisi".into());
+            return Err("Enter a task title".into());
         }
         self.conn.execute(
             "UPDATE tasks SET title=?1,kind=?2,next_step=?3,description=?4,due_time=?5 WHERE id=?6",
@@ -291,7 +291,7 @@ impl Store {
     }
     pub fn move_bucket(&self, id: i64, bucket: &str) -> Result<()> {
         if !["today", "inbox"].contains(&bucket) {
-            return Err("Antrean tidak valid".into());
+            return Err("Invalid queue".into());
         }
         let pos: i64 = self.conn.query_row(
             "SELECT COALESCE(MAX(position),0)+10 FROM tasks WHERE bucket=?1",
@@ -403,7 +403,7 @@ impl Store {
     }
     pub fn add_subtask(&self, id: i64, title: &str) -> Result<()> {
         if title.trim().is_empty() {
-            return Err("Subtask belum diisi".into());
+            return Err("Enter a subtask title".into());
         }
         self.conn.execute(
             "INSERT INTO subtasks(task_id,title,created_at) VALUES(?1,?2,?3)",
@@ -435,7 +435,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn link(&self, id: i64, raw: &str, title: &str) -> Result<()> {
-        let thread = thread_id(raw).ok_or("Thread BB tidak valid")?;
+        let thread = thread_id(raw).ok_or("Invalid BB thread")?;
         self.conn.execute("INSERT INTO task_threads(task_id,thread_id,thread_title,created_at) VALUES(?1,?2,?3,?4) ON CONFLICT(task_id,thread_id) DO UPDATE SET thread_title=CASE WHEN excluded.thread_title!='' THEN excluded.thread_title ELSE task_threads.thread_title END",params![id,thread,title,now()])?;
         Ok(())
     }
@@ -480,10 +480,7 @@ impl Store {
                 })
             })
             .collect();
-        let mut result = format!(
-            "# Focus Anchor\n\nTotal selesai: **{} task**\n",
-            tasks.len()
-        );
+        let mut result = format!("# Focus Anchor\n\nCompleted: **{} tasks**\n", tasks.len());
         for t in tasks {
             result += &format!("\n## {}\n", t.title);
             for (key, value) in [

@@ -27,7 +27,7 @@ No Python interpreter or Python modules are used by the application.
 ## Install a release
 
 Linux x86_64 with GTK 3 is supported. On Debian/Ubuntu, install the runtime with
-`sudo apt install libgtk-3-0`. X11 is recommended; XWayland can display the windows,
+`sudo apt install libgtk-3-0 webp-pixbuf-loader`. X11 is recommended; XWayland can display the windows,
 but inspecting and activating native Wayland windows is compositor dependent.
 
 Download `install-release.sh` from a published GitHub release, then run:
@@ -62,11 +62,16 @@ There is no built-in pet and no automatic pet selection. Choose a local package
 in Settings, or import a folder, `pet.json`, or ZIP. Import copies the manifest
 and spritesheet into the local library, so the source folder can be moved later.
 
-Supported packages use the Codex-compatible `pet.json` format:
-`displayName` (or `name`), `spritesheetPath`, and `spriteVersionNumber` 1 or 2.
-Spritesheets have 8 columns and 9 rows (v1) or 11 rows (v2). Codex packages and
-Claude pet tools using this format are supported; other Claude sprite formats
-need conversion to this manifest/grid first.
+Supported local packages:
+
+- Codex v1/v2: `displayName` (or `name`), `spritesheetPath`, and
+  `spriteVersionNumber`; 8×9 or 8×11 spritesheet grids.
+- [Claude Pet](https://github.com/daghlny/claude-pet): `name`, `slug`,
+  `spritesheet`, and optional `grid`; the 9×8 Claude layout is normalized into
+  the same animation states. Claude tools using the Codex format work too.
+
+PNG and WebP spritesheets are supported. Other formats such as Shimeji packs
+are not handled by this importer.
 
 The chooser discovers packages in `~/.codex/pets`, `~/.claude-pet/pets`,
 `~/.codepet/pets`, and `~/.claude/pets`, plus the imported library.
@@ -81,8 +86,11 @@ achor --import-pet /path/to/pet.zip
 
 ## Agent activity
 
-The companion shows the active task and running session cards below the pet.
-The Agents tab also lists recent sessions and their latest public action.
+The companion starts with its thread tray collapsed. Its bell shows the active
+session count; click it to open up to five recent activity rows with provider
+icons, state, and the latest public action. Click again to collapse, or choose
+View all for the searchable Activity tab. Hovering does not open or resize it.
+Labels and controls in the native Linux app use English.
 
 - **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its
   `hostName` and `statePath` settings to write the desktop cache (default
@@ -116,7 +124,7 @@ Requires Rust 1.88+, a C compiler, pkg-config, and GTK 3 development libraries.
 SQLite is bundled into the binary.
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-3-dev xvfb
+sudo apt install build-essential pkg-config libgtk-3-dev webp-pixbuf-loader xvfb
 cargo build --locked --release -j 1
 ./install.sh
 cargo fmt --check

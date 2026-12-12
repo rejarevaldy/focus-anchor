@@ -12,7 +12,7 @@ FOCUS_ANCHOR_PREFIX="$work/prefix with spaces" "$package/install.sh"
 installed="$work/prefix with spaces/bin/focus-anchor"
 [[ -L "$installed" && -L "$work/prefix with spaces/bin/achor" ]]
 "$installed" --version | grep -q 'Rust'
-FOCUS_ANCHOR_DB="$work/test.db" "$installed" --status | grep -q 'Tidak ada task'
+FOCUS_ANCHOR_DB="$work/test.db" "$installed" --status | grep -q 'No active task'
 FOCUS_ANCHOR_DB="$work/test.db" "$installed" --export all > "$work/report.md"
 [[ -s "$work/report.md" ]]
 grep -q 'Exec="' "$work/prefix with spaces/share/applications/focus-anchor.desktop"

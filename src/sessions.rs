@@ -15,6 +15,22 @@ pub struct Session {
     pub action: String,
     pub observed: u64,
 }
+impl Session {
+    pub fn detail(&self) -> String {
+        let status = match self.status.as_str() {
+            "running" => "Working",
+            "waiting" => "Needs input",
+            "error" => "Failed",
+            "idle" => "Done",
+            _ => "Unavailable",
+        };
+        if self.action.is_empty() {
+            status.into()
+        } else {
+            format!("{status} · {}", self.action)
+        }
+    }
+}
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -1,5 +1,6 @@
 mod desktop;
 mod hooks;
+mod icons;
 mod pets;
 mod sessions;
 mod store;
@@ -53,7 +54,7 @@ fn run(args: Vec<String>) -> store::Result<()> {
         return Ok(());
     }
     if let Some(index) = args.iter().position(|a| a == "--import-pet") {
-        let path = args.get(index + 1).ok_or("Isi path paket pet")?;
+        let path = args.get(index + 1).ok_or("Specify a pet package path")?;
         let imported = pets::import(Path::new(path), &store::data_dir().join("pets"))?;
         println!(
             "Imported {}\n{}",
@@ -81,7 +82,7 @@ fn run(args: Vec<String>) -> store::Result<()> {
         if args.iter().any(|a| a == "--status") {
             match store.active()? {
                 Some(task) => println!("#1 [{}] {} -> {}", task.kind, task.title, task.next_step),
-                None => println!("Tidak ada task aktif Hari Ini."),
+                None => println!("No active task today."),
             }
         } else {
             let scope = if args.iter().any(|a| a == "--week") {
@@ -142,7 +143,7 @@ fn run(args: Vec<String>) -> store::Result<()> {
         .truncate(false)
         .open(config.with_extension("lock"))?;
     lock.try_lock_exclusive()
-        .map_err(|_| "Focus Anchor sudah berjalan")?;
+        .map_err(|_| "Focus Anchor is already running")?;
     // GTK uses XWayland so above/all-workspace hints remain available on GNOME.
     if std::env::var_os("GDK_BACKEND").is_none() {
         unsafe {

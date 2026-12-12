@@ -18,41 +18,54 @@ pub struct Pet {
     pub source: String,
     pub image: PathBuf,
     pub rows: i32,
+    pub columns: i32,
+    pub claude_layout: bool,
 }
 pub fn read_manifest(path: &Path, source: &str) -> Result<Pet> {
     if fs::metadata(path)?.len() > 16384 {
-        return Err("pet.json terlalu besar".into());
+        return Err("pet.json is too large".into());
     }
     let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let folder = path
-        .parent()
-        .ok_or("Folder pet tidak valid")?
-        .canonicalize()?;
+    let folder = path.parent().ok_or("Invalid pet folder")?.canonicalize()?;
     let relative = Path::new(
         value["spritesheetPath"]
             .as_str()
-            .ok_or("Paket harus berisi spritesheetPath")?,
+            .or_else(|| value["spritesheet"].as_str())
+            .ok_or("The pet manifest must specify a spritesheet")?,
     );
     if relative.is_absolute() {
-        return Err("Path sprite harus berada di dalam paket".into());
+        return Err("The sprite path must stay inside the package".into());
     }
     let image = folder.join(relative).canonicalize()?;
     if !image.starts_with(&folder) || !image.is_file() || fs::metadata(&image)?.len() > MAX_FILE {
-        return Err("Sprite tidak valid atau terlalu besar".into());
+        return Err("Invalid or oversized spritesheet".into());
     }
     let version = value["spriteVersionNumber"].as_i64().unwrap_or(1);
     let rows = match version {
         1 => 9,
         2 => 11,
-        _ => return Err("Versi sprite belum didukung; gunakan paket v1 atau v2".into()),
+        _ => return Err("Unsupported sprite version; use v1 or v2".into()),
     };
-    let (_, width, height) = Pixbuf::file_info(&image).ok_or("Gambar sprite tidak bisa dibaca")?;
-    if !(8..=4096).contains(&width)
+    let (_, width, height) = Pixbuf::file_info(&image)
+        .ok_or("Cannot read the spritesheet. WebP files require webp-pixbuf-loader.")?;
+    let (columns, rows) = match (
+        value["grid"]["cols"].as_i64(),
+        value["grid"]["rows"].as_i64(),
+    ) {
+        (Some(columns), Some(rows)) => (
+            i32::try_from(columns).unwrap_or(0),
+            i32::try_from(rows).unwrap_or(0),
+        ),
+        _ if value["spritesheetPath"].is_null() && width % 9 == 0 && height % 8 == 0 => (9, 8),
+        _ => (8, rows),
+    };
+    if !matches!((columns, rows), (8, 9) | (8, 11) | (9, 8))
+        || !(columns..=4096).contains(&width)
         || !(rows..=4096).contains(&height)
-        || width % 8 != 0
+        || width % columns != 0
         || height % rows != 0
     {
-        return Err("Atlas pet harus berupa grid 8×9 (v1) atau 8×11 (v2)".into());
+        return Err("Use a Codex 8×9 / 8×11 or Claude Pet 9×8 spritesheet grid".into());
     }
     Ok(Pet {
         manifest: path.canonicalize()?,
@@ -66,6 +79,8 @@ pub fn read_manifest(path: &Path, source: &str) -> Result<Pet> {
         source: source.into(),
         image,
         rows,
+        columns,
+        claude_layout: columns == 9 && rows == 8,
     })
 }
 pub fn discover() -> Vec<Pet> {
@@ -130,26 +145,34 @@ fn visible(pixbuf: &Pixbuf) -> bool {
 impl Sprite {
     pub fn load(pet: &Pet, height: i32) -> Result<Self> {
         let sheet = Pixbuf::from_file(&pet.image)?;
-        let (cw, ch) = (sheet.width() / 8, sheet.height() / pet.rows);
+        let (cw, ch) = (sheet.width() / pet.columns, sheet.height() / pet.rows);
         let height = height.clamp(48, 128);
-        let width = ((cw as f64 / ch as f64) * height as f64).round() as i32;
+        let width = (((cw as f64 / ch as f64) * height as f64).round() as i32).clamp(1, 192);
         let mut frames = vec![];
         for row in 0..pet.rows {
             let mut valid = vec![];
-            for col in 0..8 {
+            for col in 0..pet.columns {
                 let frame = sheet.new_subpixbuf(col * cw, row * ch, cw, ch);
                 if visible(&frame) {
                     valid.push(
                         frame
                             .scale_simple(width, height, InterpType::Bilinear)
-                            .ok_or("Sprite gagal di-resize")?,
+                            .ok_or("Cannot resize sprite")?,
                     );
                 }
             }
             frames.push(valid);
         }
         if frames[0].is_empty() {
-            return Err("Paket tidak memiliki frame idle yang terlihat".into());
+            return Err("The package has no visible idle frames".into());
+        }
+        if pet.claude_layout {
+            // Claude Pet: idle, wave, run, failed, review, jump, extra1, extra2.
+            // Normalize into the Codex state order used by the native renderer.
+            frames = [0, 2, 2, 1, 5, 3, 4, 2, 4]
+                .into_iter()
+                .map(|row| frames[row].clone())
+                .collect();
         }
         Ok(Self {
             frames,
@@ -179,7 +202,7 @@ fn manifests(root: &Path, depth: u8, result: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(root)?.take(128) {
         let entry = entry?;
         if entry.file_type()?.is_symlink() {
-            return Err("Paket tidak boleh mengandung symlink".into());
+            return Err("Pet packages cannot contain symlinks".into());
         }
         let path = entry.path();
         if path.is_dir() {
@@ -201,38 +224,35 @@ pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
     {
         let mut archive = zip::ZipArchive::new(File::open(source)?)?;
         if archive.len() > 64 {
-            return Err("Paket ZIP berisi terlalu banyak file".into());
+            return Err("The ZIP contains too many files".into());
         }
         let mut total = 0;
         for i in 0..archive.len() {
             let file = archive.by_index(i)?;
-            let relative = file
-                .enclosed_name()
-                .ok_or("Path ZIP tidak aman")?
-                .to_owned();
+            let relative = file.enclosed_name().ok_or("Unsafe ZIP path")?.to_owned();
             if file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-                return Err("Symlink di dalam ZIP tidak didukung".into());
+                return Err("ZIP symlinks are not supported".into());
             }
             total += file.size();
             if file.size() > MAX_FILE || total > 32 * 1024 * 1024 {
-                return Err("Paket pet terlalu besar".into());
+                return Err("The pet package is too large".into());
             }
             let path = stage.0.join("unpacked").join(relative);
             if file.is_dir() {
                 fs::create_dir_all(&path)?;
             } else {
-                fs::create_dir_all(path.parent().ok_or("Path ZIP tidak valid")?)?;
+                fs::create_dir_all(path.parent().ok_or("Invalid ZIP path")?)?;
                 let written =
                     std::io::copy(&mut file.take(MAX_FILE + 1), &mut File::create(&path)?)?;
                 if written > MAX_FILE {
-                    return Err("File pet terlalu besar".into());
+                    return Err("The pet file is too large".into());
                 }
             }
         }
         let mut found = vec![];
         manifests(&stage.0.join("unpacked"), 0, &mut found)?;
         if found.len() != 1 {
-            return Err("Pilih ZIP dengan tepat satu pet.json".into());
+            return Err("Choose a ZIP containing exactly one pet.json".into());
         }
         found.remove(0)
     } else if source.is_dir() {
@@ -252,10 +272,12 @@ pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
     let file = format!("spritesheet.{ext}");
     fs::copy(&pet.image, stage.0.join(&file))?;
     value["spritesheetPath"] = json!(file);
+    value["grid"] = json!({"cols":pet.columns,"rows":pet.rows});
     fs::write(stage.0.join("pet.json"), serde_json::to_vec_pretty(&value)?)?;
     let _ = fs::remove_dir_all(stage.0.join("unpacked"));
     let id = value["id"]
         .as_str()
+        .or_else(|| value["slug"].as_str())
         .unwrap_or("pet")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -304,6 +326,34 @@ mod tests {
         let dest = fixture();
         let imported = import(&manifest, &dest.0).unwrap();
         fs::remove_dir_all(&source.0).unwrap();
+        assert!(Sprite::load(&imported, 72).is_ok());
+    }
+    #[test]
+    fn claude_pack_alias_grid_and_animation_states_survive_import() {
+        let source = fixture();
+        let mut pixels = vec![0; 9 * 24 * 8 * 26 * 4];
+        for row in 0..8 {
+            let at = row * 26 * 9 * 24 * 4;
+            pixels[at] = (row + 1) as u8 * 20;
+            pixels[at + 3] = 255;
+        }
+        let sheet =
+            Pixbuf::from_mut_slice(pixels, Colorspace::Rgb, true, 8, 9 * 24, 8 * 26, 9 * 24 * 4);
+        sheet
+            .savev(source.0.join("sprite.png"), "png", &[])
+            .unwrap();
+        fs::write(source.0.join("pet.json"), json!({"name":"Claude fixture","slug":"claude-fixture","spritesheet":"sprite.png","grid":{"cols":9,"rows":8}}).to_string()).unwrap();
+        let pet = read_manifest(&source.0.join("pet.json"), "Claude").unwrap();
+        assert!(pet.claude_layout);
+        let sprite = Sprite::load(&pet, 72).unwrap();
+        assert_eq!(sprite.frames.len(), 9);
+        assert_eq!(sprite.frames[7][0], sprite.frames[1][0]);
+        assert_ne!(sprite.frames[7][0], sprite.frames[0][0]);
+        let destination = fixture();
+        let imported = import(&source.0, &destination.0).unwrap();
+        assert_eq!(imported.columns, 9);
+        assert_eq!(imported.rows, 8);
+        assert!(imported.claude_layout);
         assert!(Sprite::load(&imported, 72).is_ok());
     }
     #[test]

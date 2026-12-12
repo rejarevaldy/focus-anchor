@@ -28,14 +28,14 @@ pub fn install(settings: &Path, executable: &Path) -> Result<PathBuf> {
     };
     let mut value: Value = serde_json::from_slice(&old)?;
     if !value.is_object() {
-        return Err("settings.json Claude harus berupa object".into());
+        return Err("Claude settings.json must be an object".into());
     }
     if value.get("hooks").is_none() {
         value["hooks"] = json!({});
     }
     let hooks = value["hooks"]
         .as_object_mut()
-        .ok_or("Format hooks Claude tidak valid")?;
+        .ok_or("Invalid Claude hooks format")?;
     let mut changed = false;
     for event in EVENTS {
         let command = format!(
@@ -46,7 +46,7 @@ pub fn install(settings: &Path, executable: &Path) -> Result<PathBuf> {
             .entry(event)
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .ok_or("Format event Claude tidak valid")?;
+            .ok_or("Invalid Claude event format")?;
         let present = entries.iter().any(|entry| {
             entry["hooks"]
                 .as_array()
@@ -60,7 +60,7 @@ pub fn install(settings: &Path, executable: &Path) -> Result<PathBuf> {
     if !changed {
         return Ok(settings.to_owned());
     }
-    fs::create_dir_all(settings.parent().ok_or("Folder Claude tidak valid")?)?;
+    fs::create_dir_all(settings.parent().ok_or("Invalid Claude folder")?)?;
     if settings.exists() {
         let backup = settings.with_extension(format!(
             "before-focus-anchor-{}.bak",

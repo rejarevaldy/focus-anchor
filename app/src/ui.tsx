@@ -33,6 +33,8 @@ export function Btn(props: {
   title?: string;
   count?: string;
   disabled?: boolean;
+  expanded?: boolean;
+  controls?: string;
   wide?: boolean;
   onClick?: (e: MouseEvent) => void;
   children?: JSX.Element;
@@ -47,6 +49,8 @@ export function Btn(props: {
       class={cls()}
       title={props.title}
       aria-label={props.title ?? props.label}
+      aria-expanded={props.expanded}
+      aria-controls={props.controls}
       disabled={props.disabled}
       onClick={(e) => props.onClick?.(e)}
     >
@@ -169,4 +173,14 @@ export function autoGrow(el: HTMLTextAreaElement, min = 58, max = 160) {
   };
   el.addEventListener("input", resize);
   queueMicrotask(resize);
+}
+
+export const NAVIGATION_SHORTCUTS = [["Ctrl+N","Add task"],["Ctrl+1","Tasks"],["Ctrl+2","Activity"],["Ctrl+,","Settings"],["Esc","Close window / collapse panels"]] as const;
+export function useNavigationShortcuts(actions:{capture:()=>void;tasks:()=>void;activity:()=>void;settings:()=>void}) {
+ const handler=(event:KeyboardEvent)=>{
+  if(!event.ctrlKey||event.altKey||event.metaKey)return;
+  const action=({n:actions.capture,"1":actions.tasks,"2":actions.activity,",":actions.settings} as Record<string,()=>void>)[event.key.toLowerCase()];
+  if(action){event.preventDefault();action();}
+ };
+ onMount(()=>window.addEventListener("keydown",handler));onCleanup(()=>window.removeEventListener("keydown",handler));
 }

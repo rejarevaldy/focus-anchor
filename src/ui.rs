@@ -86,6 +86,22 @@ fn capture_widget(widget: &impl IsA<gtk::Widget>, path: &Path) -> Result<()> {
     image.savev(path, "png", &[])?;
     Ok(())
 }
+fn task_context(widget: &impl IsA<gtk::Widget>, menu: &gtk::Menu) -> gtk::EventBox {
+    let area = gtk::EventBox::new();
+    area.set_visible_window(false);
+    area.add(widget);
+    area.add_events(gdk::EventMask::BUTTON_RELEASE_MASK);
+    let menu = menu.clone();
+    area.connect_button_release_event(move |_, event| {
+        if event.button() == 3 {
+            menu.popup_at_pointer(Some(event));
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    area
+}
 fn dispose(widget: impl IsA<gtk::Widget>) {
     // GTK3 teardown invalidates widget state. Consume the handle and never query it afterward.
     unsafe {
@@ -147,8 +163,14 @@ pub struct View {
     calendar_list: gtk::Box,
     ongoing: gtk::Label,
     mode: gtk::ComboBoxText,
+    show_pet: gtk::CheckButton,
+    companion: gtk::Box,
+    progress_marker: gtk::Box,
+    progress_id: Cell<Option<i64>>,
     date_label: gtk::Label,
     task_preview: gtk::Box,
+    tasks_toggle: gtk::Button,
+    tasks_expanded: Cell<bool>,
     task_lists: Vec<gtk::Box>,
     agents_box: gtk::Box,
     filter: gtk::ComboBoxText,
@@ -181,7 +203,7 @@ impl View {
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
-            .unwrap_or_else(|| json!({"size":72,"animate":true}));
+            .unwrap_or_else(|| json!({"size":48,"animate":true}));
         if prefs["petMode"] != "none"
             && prefs["petManifest"].as_str().is_none()
             && let Ok(default) = pets::default_pet()
@@ -223,8 +245,7 @@ impl View {
         } else {
             "focus"
         }));
-        class(&mode, "mode-picker");
-        mode_bar.pack_start(&mode, false, false, 0);
+        mode_bar.pack_start(&label("Anchor", "hud-title"), true, true, 0);
         let date_label = label(
             &chrono::Local::now().format("%a, %d %b").to_string(),
             "hud-step",
@@ -357,7 +378,10 @@ impl View {
             pet.set_visual(Some(&visual));
         }
         let root = gtk::Box::new(Vertical, 6);
-        root.set_size_request(252, -1);
+        root.set_size_request(
+            prefs["width"].as_i64().unwrap_or(340).clamp(280, 440) as i32,
+            -1,
+        );
         pet.add(&root);
         let event = gtk::EventBox::new();
         event.set_visible_window(false);
@@ -375,14 +399,21 @@ impl View {
                 | gdk::EventMask::POINTER_MOTION_MASK,
         );
         let image = gtk::Image::new();
+        image.set_no_show_all(true);
         image.set_halign(gtk::Align::End);
         event.add(&image);
         event.set_halign(gtk::Align::End);
         root.pack_start(&event, false, false, 0);
+        let progress_marker = gtk::Box::new(Horizontal, 6);
+        progress_marker.set_no_show_all(true);
+        class(&progress_marker, "progress-marker");
+        root.pack_start(&progress_marker, false, false, 0);
         root.pack_start(&shell, false, false, 0);
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
         // Pet selection lives in More; keep the navigation to three primary actions.
+        let tasks = icon_button("view-list-symbolic", "Open your task list", "fa-btn");
+        tasks.set_label("Tasks");
         let activity = button("", "fa-btn-ghost");
         activity.set_image(Some(&gtk::Image::from_icon_name(
             Some("preferences-system-notifications-symbolic"),
@@ -442,6 +473,13 @@ impl View {
         overlay_actions.pack_start(&snooze_button, false, false, 0);
         overlay_box.pack_end(&overlay_actions, false, false, 0);
         let minutes = store.number("timebox_minutes", 25);
+        let show_pet = gtk::CheckButton::with_label("Show pet");
+        show_pet.set_active(
+            prefs["showPet"]
+                .as_bool()
+                .unwrap_or(store.setting("pet_enabled") != "0" && prefs["petMode"] != "none"),
+        );
+        let tasks_expanded = prefs["tasksExpanded"] == true;
         let view = Rc::new(Self {
             app: app.clone(),
             store: RefCell::new(store),
@@ -461,8 +499,14 @@ impl View {
             calendar_list,
             ongoing,
             mode: mode.clone(),
+            show_pet: show_pet.clone(),
+            companion: root.clone(),
+            progress_marker,
+            progress_id: Cell::new(None),
             date_label,
             task_preview,
+            tasks_toggle: tasks.clone(),
+            tasks_expanded: Cell::new(tasks_expanded),
             task_lists,
             agents_box,
             filter,
@@ -495,12 +539,39 @@ impl View {
             no_pet,
         });
         let weak = Rc::downgrade(&view);
+        show_pet.connect_toggled(move |show| {
+            if let Some(v) = weak.upgrade() {
+                v.prefs.borrow_mut()["showPet"] = json!(show.is_active());
+                if show.is_active() {
+                    let missing = v.prefs.borrow()["petManifest"].as_str().is_none();
+                    let was_none = v.prefs.borrow()["petMode"] == "none";
+                    if missing && let Ok(pet) = pets::default_pet() {
+                        v.prefs.borrow_mut()["petManifest"] = json!(pet.manifest);
+                    }
+                    if was_none {
+                        v.prefs.borrow_mut()["petMode"] = json!("custom");
+                    }
+                }
+                if let Err(error) = v
+                    .store
+                    .borrow()
+                    .set("pet_enabled", if show.is_active() { "1" } else { "0" })
+                {
+                    v.fail(error);
+                }
+                v.load_saved_pet();
+                v.persist();
+            }
+        });
+        let weak = Rc::downgrade(&view);
         mode.connect_changed(move |mode| {
             if let Some(v) = weak.upgrade() {
                 let selected = mode.active_id().unwrap_or_else(|| "focus".into());
                 if selected == "tasks" {
                     v.timer.borrow_mut().running = false;
                     v.overlay.hide();
+                    v.banner.set_text("");
+                    v.expanded.set(false);
                 }
                 if let Err(error) = v.store.borrow().set("companion_mode", &selected) {
                     v.fail(error);
@@ -521,7 +592,7 @@ impl View {
                 b
             }};
         }
-        let add_task = icon_button("list-add-symbolic", "Add task", "fa-btn");
+        let add_task = icon_button("list-add-symbolic", "Add task · Ctrl+N", "fa-btn");
         add_task.set_label("Add task");
         let weak = Rc::downgrade(&view);
         add_task.connect_clicked(move |_| {
@@ -530,12 +601,14 @@ impl View {
             }
         });
         actions.pack_start(&add_task, false, false, 0);
-        let tasks = icon_button("view-list-symbolic", "Open your task list", "fa-btn");
-        tasks.set_label("Tasks");
         let weak = Rc::downgrade(&view);
         tasks.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
-                v.show_queue();
+                if v.is_focus_mode() {
+                    v.show_queue();
+                } else {
+                    v.toggle_tasks();
+                }
             }
         });
         actions.pack_start(&tasks, false, false, 0);
@@ -553,8 +626,12 @@ impl View {
             ("Choose or import pet", 6),
             ("Activity", 7),
             ("Calendar", 8),
+            ("Settings", 9),
         ] {
             let item = gtk::MenuItem::with_label(text);
+            if op <= 2 {
+                class(&item, "focus-only");
+            }
             let weak = Rc::downgrade(&view);
             item.connect_activate(move |_| {
                 if let Some(v) = weak.upgrade() {
@@ -567,6 +644,10 @@ impl View {
                         5 => v.capture(),
                         6 => v.choose_pet(),
                         8 => v.show_calendar(),
+                        9 => {
+                            v.show_queue();
+                            v.notebook.set_current_page(Some(5));
+                        }
                         _ => {
                             v.show_queue();
                             v.notebook.set_current_page(Some(3));
@@ -576,6 +657,16 @@ impl View {
             });
             menu.append(&item);
         }
+        let weak = Rc::downgrade(&view);
+        menu.connect_show(move |menu| {
+            if let Some(v) = weak.upgrade() {
+                for child in menu.children() {
+                    if child.style_context().has_class("focus-only") {
+                        child.set_visible(v.is_focus_mode());
+                    }
+                }
+            }
+        });
         menu.show_all();
         more.set_popup(Some(&menu));
         mode_bar.pack_end(&more, false, false, 0);
@@ -594,6 +685,9 @@ impl View {
         let queue_menu = gtk::Menu::new();
         for (name, export) in [("Sort quick wins", false), ("Export Markdown", true)] {
             let item = gtk::MenuItem::with_label(name);
+            if !export {
+                class(&item, "focus-only");
+            }
             let weak = Rc::downgrade(&view);
             item.connect_activate(move |_| {
                 if let Some(v) = weak.upgrade() {
@@ -602,6 +696,16 @@ impl View {
             });
             queue_menu.append(&item);
         }
+        let weak = Rc::downgrade(&view);
+        queue_menu.connect_show(move |menu| {
+            if let Some(v) = weak.upgrade() {
+                for child in menu.children() {
+                    if child.style_context().has_class("focus-only") {
+                        child.set_visible(v.is_focus_mode());
+                    }
+                }
+            }
+        });
         queue_menu.show_all();
         queue_more.set_popup(Some(&queue_menu));
         tools.pack_end(&queue_more, false, false, 4);
@@ -777,6 +881,28 @@ impl View {
             }
             glib::Propagation::Stop
         });
+        for (window, is_queue) in [(&view.pet, false), (&view.queue, true)] {
+            let weak = Rc::downgrade(&view);
+            window.connect_key_press_event(move |_, event| {
+                if let Some(v) = weak.upgrade()
+                    && v.navigation_key(event.keyval(), event.state(), is_queue)
+                {
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        let weak = Rc::downgrade(&view);
+        view.pet.add_events(gdk::EventMask::BUTTON_RELEASE_MASK);
+        view.pet.connect_button_release_event(move |_, event| {
+            if event.button() == 3 {
+                if let Some(v) = weak.upgrade() {
+                    v.quick_menu(event);
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
         view.settings();
         view.refresh();
         view.pet.show_all();
@@ -812,6 +938,7 @@ impl View {
         }
     }
     pub fn refresh(self: &Rc<Self>) {
+        self.refresh_progress();
         let active = self.store.borrow().active();
         match active {
             Ok(active) => {
@@ -872,7 +999,7 @@ impl View {
                 Ok(tasks) => {
                     let max = self.store.borrow().number("max_active_today", 3) as usize;
                     for (i, task) in tasks.iter().enumerate() {
-                        if *bucket == "today" && i == max {
+                        if self.is_focus_mode() && *bucket == "today" && i == max {
                             self.task_lists[index].pack_start(
                                 &label("Waiting today", "waiting-divider"),
                                 false,
@@ -942,14 +1069,151 @@ impl View {
         self.refresh_pet_cards();
         self.update_timer_label();
     }
+    fn progress_task(&self) -> Option<Task> {
+        let store = self.store.borrow();
+        let value = store.setting("task_in_progress");
+        let task = value
+            .parse::<i64>()
+            .ok()
+            .and_then(|id| store.get(id).ok().flatten())
+            .filter(|task| task.bucket == "today");
+        if task.is_none() && !value.is_empty() {
+            let _ = store.set("task_in_progress", "");
+        }
+        task
+    }
+    fn mark_progress(self: &Rc<Self>, id: Option<i64>) {
+        if self.is_focus_mode() {
+            return;
+        }
+        self.change(|store| {
+            if let Some(id) = id {
+                let task = store.get(id)?.ok_or("Task not found")?;
+                if task.bucket == "done" {
+                    return Err("Reopen the task before marking it in progress".into());
+                }
+                if task.bucket != "today" {
+                    store.move_bucket(id, "today")?;
+                }
+                store.set("task_in_progress", &id.to_string())
+            } else {
+                store.set("task_in_progress", "")
+            }
+        });
+    }
+    fn refresh_progress(self: &Rc<Self>) {
+        clear(&self.progress_marker);
+        let task = self.progress_task();
+        self.progress_id.set(task.as_ref().map(|task| task.id));
+        if self.is_focus_mode() || task.is_none() {
+            self.progress_marker.hide();
+            return;
+        }
+        let task = task.unwrap();
+        self.progress_marker
+            .pack_start(&label("● In progress", "progress-label"), false, false, 0);
+        let title = label(&task.title, "hud-title");
+        title.set_hexpand(true);
+        title.set_max_width_chars(32);
+        title.set_tooltip_text(Some(&task.title));
+        self.progress_marker.pack_start(&title, true, true, 0);
+        let done = icon_button(
+            "object-select-symbolic",
+            "Complete in-progress task",
+            "fa-btn-ghost",
+        );
+        let weak = Rc::downgrade(self);
+        let id = task.id;
+        done.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.complete_task(id);
+            }
+        });
+        self.progress_marker.pack_end(&done, false, false, 0);
+        for child in self.progress_marker.children() {
+            child.show_all();
+        }
+        self.progress_marker.show();
+    }
+    fn navigation_key(
+        self: &Rc<Self>,
+        key: gdk::keys::Key,
+        modifiers: gdk::ModifierType,
+        in_queue: bool,
+    ) -> bool {
+        use gdk::keys::constants;
+        if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+            if key == constants::n || key == constants::N {
+                self.capture();
+            } else if key == constants::_1 {
+                if in_queue || self.is_focus_mode() {
+                    self.show_queue();
+                } else {
+                    self.toggle_tasks();
+                }
+            } else if key == constants::_2 {
+                if in_queue {
+                    self.show_queue();
+                    self.notebook.set_current_page(Some(3));
+                } else {
+                    self.toggle_activity();
+                }
+            } else if key == constants::comma {
+                self.show_queue();
+                self.notebook.set_current_page(Some(5));
+            } else {
+                return false;
+            }
+            return true;
+        }
+        if key == constants::Escape {
+            if in_queue {
+                self.queue.hide();
+            } else {
+                self.expanded.set(false);
+                self.tasks_expanded.set(false);
+                self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
+                self.refresh_pet_cards();
+                self.refresh_task_preview();
+                self.persist();
+            }
+            return true;
+        }
+        false
+    }
+    fn is_focus_mode(&self) -> bool {
+        self.mode.active_id().as_deref() != Some("tasks")
+    }
+    fn toggle_tasks(self: &Rc<Self>) {
+        let show = !self.tasks_expanded.get();
+        self.tasks_expanded.set(show);
+        self.prefs.borrow_mut()["tasksExpanded"] = json!(show);
+        if show {
+            self.expanded.set(false);
+            self.refresh_pet_cards();
+        }
+        self.refresh_task_preview();
+        self.pet.resize(1, 1);
+        self.persist();
+    }
     fn refresh_task_preview(self: &Rc<Self>) {
         clear(&self.task_preview);
-        let visible = self.mode.active_id().as_deref() == Some("tasks");
+        let tasks = self.store.borrow().list("today").unwrap_or_default();
+        self.tasks_toggle
+            .set_label(&format!("Tasks {}", tasks.len()));
+        let visible = !self.is_focus_mode() && self.tasks_expanded.get();
+        self.tasks_toggle
+            .set_tooltip_text(Some(if self.is_focus_mode() {
+                "Open task manager"
+            } else if visible {
+                "Hide task list · Ctrl+1"
+            } else {
+                "Show task list · Ctrl+1"
+            }));
         self.task_preview.set_visible(visible);
         if !visible {
             return;
         }
-        let tasks = self.store.borrow().list("today").unwrap_or_default();
         self.task_preview.pack_start(
             &label(&format!("Today · {}", tasks.len()), "field-label"),
             false,
@@ -965,13 +1229,14 @@ impl View {
             );
         }
         for task in tasks.iter().take(3) {
-            let row = gtk::Box::new(Vertical, 7);
+            let row = gtk::Box::new(Horizontal, 8);
             class(&row, "compact-task");
             let title = label(&task.title, "hud-title");
             title.set_max_width_chars(28);
             title.set_tooltip_text(Some(&task.title));
-            row.pack_start(&title, false, false, 0);
-            let actions = gtk::Box::new(Horizontal, 6);
+            title.set_hexpand(true);
+            row.pack_start(&title, true, true, 0);
+            let actions = gtk::Box::new(Horizontal, 3);
             let id = task.id;
             let done = icon_button("object-select-symbolic", "Mark task done", "fa-btn");
             done.set_label("Done");
@@ -983,7 +1248,7 @@ impl View {
             });
             actions.pack_start(&done, false, false, 0);
             let edit = icon_button("document-edit-symbolic", "Edit task", "fa-btn-ghost");
-            edit.set_label("Edit");
+            // The pencil sits beside Done; its tooltip and accessible name remain explicit.
             let weak = Rc::downgrade(self);
             edit.connect_clicked(move |_| {
                 if let Some(v) = weak.upgrade() {
@@ -996,8 +1261,15 @@ impl View {
             more.set_tooltip_text(Some("More task actions"));
             class(&more, "fa-btn-ghost");
             let menu = gtk::Menu::new();
+            let progress_label = if self.progress_id.get() == Some(id) {
+                "Clear in progress"
+            } else {
+                "Mark in progress"
+            };
             for (title, operation) in [
-                ("Start focus", 0),
+                (progress_label, 6),
+                ("Done", 4),
+                ("Edit", 5),
                 ("Subtasks", 1),
                 ("Move to Inbox", 2),
                 ("Delete task…", 3),
@@ -1007,13 +1279,13 @@ impl View {
                 item.connect_activate(move |_| {
                     if let Some(v) = weak.upgrade() {
                         match operation {
-                            0 => {
-                                v.change(|s| s.focus(id));
-                                v.mode.set_active_id(Some("focus"));
-                                v.timer.borrow_mut().running = true;
-                                v.timer.borrow_mut().last = Instant::now();
-                                v.refresh();
-                            }
+                            6 => v.mark_progress(if v.progress_id.get() == Some(id) {
+                                None
+                            } else {
+                                Some(id)
+                            }),
+                            4 => v.complete_task(id),
+                            5 => v.edit_task(Some(id), false),
                             1 => v.subtasks(id),
                             2 => v.change(|s| s.move_bucket(id, "inbox")),
                             _ => {
@@ -1029,49 +1301,76 @@ impl View {
             menu.show_all();
             more.set_popup(Some(&menu));
             actions.pack_end(&more, false, false, 0);
-            row.pack_start(&actions, false, false, 0);
-            self.task_preview.pack_start(&row, false, false, 0);
+            row.pack_end(&actions, false, false, 0);
+            self.task_preview
+                .pack_start(&task_context(&row, &menu), false, false, 0);
         }
+        let footer = gtk::Box::new(Horizontal, 4);
+        let all = button("All tasks", "fa-btn-ghost");
+        let weak = Rc::downgrade(self);
+        all.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_queue();
+            }
+        });
+        footer.pack_start(&all, true, true, 0);
+        let collapse = icon_button("pan-up-symbolic", "Hide task list", "fa-btn-ghost");
+        let weak = Rc::downgrade(self);
+        collapse.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.toggle_tasks();
+            }
+        });
+        footer.pack_end(&collapse, false, false, 0);
+        self.task_preview.pack_start(&footer, false, false, 0);
         for child in self.task_preview.children() {
             child.show_all();
         }
     }
-    fn task_row(self: &Rc<Self>, task: &Task, rank: Option<usize>, max: usize) -> gtk::Box {
+    fn task_row(self: &Rc<Self>, task: &Task, rank: Option<usize>, max: usize) -> gtk::EventBox {
         let row = gtk::Box::new(Vertical, 5);
         class(&row, "card-row");
-        if self.timer.borrow().active == Some(task.id) {
+        if (self.is_focus_mode() && self.timer.borrow().active == Some(task.id))
+            || (!self.is_focus_mode() && self.progress_id.get() == Some(task.id))
+        {
             class(&row, "active-row");
-        } else if task.bucket == "today" && rank.is_some_and(|rank| rank >= max) {
+        } else if self.is_focus_mode()
+            && task.bucket == "today"
+            && rank.is_some_and(|rank| rank >= max)
+        {
             class(&row, "waiting-row");
         }
         row.set_border_width(0);
         let top = gtk::Box::new(Horizontal, 5);
-        let name = if let Some(rank) = rank.filter(|_| task.bucket == "today") {
-            format!("#{} {}", rank + 1, task.title)
-        } else {
-            task.title.clone()
-        };
+        let name =
+            if let Some(rank) = rank.filter(|_| self.is_focus_mode() && task.bucket == "today") {
+                format!("#{} {}", rank + 1, task.title)
+            } else {
+                task.title.clone()
+            };
         let title = label(&name, "section-title");
         title.set_hexpand(true);
         title.set_max_width_chars(48);
         top.pack_start(&title, true, true, 0);
-        top.pack_end(
-            &label(
-                if task.kind == "major" {
-                    "Major"
-                } else {
-                    "Support"
-                },
-                if task.kind == "major" {
-                    "badge-major"
-                } else {
-                    "badge-support"
-                },
-            ),
-            false,
-            false,
-            0,
-        );
+        if self.is_focus_mode() {
+            top.pack_end(
+                &label(
+                    if task.kind == "major" {
+                        "Major"
+                    } else {
+                        "Support"
+                    },
+                    if task.kind == "major" {
+                        "badge-major"
+                    } else {
+                        "badge-support"
+                    },
+                ),
+                false,
+                false,
+                0,
+            );
+        }
         if !task.due_time.is_empty() {
             top.pack_end(&label(&task.due_time, "badge-due"), false, false, 4);
         }
@@ -1131,24 +1430,47 @@ impl View {
             ("↑", 6),
             ("↓", 7),
             ("Delete", 8),
+            (
+                if self.progress_id.get() == Some(id) {
+                    "Clear in progress"
+                } else {
+                    "Mark in progress"
+                },
+                9,
+            ),
         ] {
+            if action == 9 && self.is_focus_mode() {
+                continue;
+            }
+            if action == 0 && task.bucket != "done" && !self.is_focus_mode() {
+                continue;
+            }
+            let is_done = task.bucket == "done";
             let weak = Rc::downgrade(self);
             let activate = move || {
                 if let Some(v) = weak.upgrade() {
                     match action {
                         0 => {
+                            if is_done {
+                                v.change(|s| s.move_bucket(id, "today"));
+                                return;
+                            }
                             let is_active = v.timer.borrow().active == Some(id);
                             if is_active {
                                 v.toggle_timer();
                                 v.refresh();
                             } else {
                                 v.change(|s| s.focus(id));
-                                v.mode.set_active_id(Some("focus"));
                                 v.timer.borrow_mut().running = true;
                                 v.timer.borrow_mut().last = Instant::now();
                                 v.refresh();
                             }
                         }
+                        9 => v.mark_progress(if v.progress_id.get() == Some(id) {
+                            None
+                        } else {
+                            Some(id)
+                        }),
                         1 => v.edit_task(Some(id), false),
                         2 => v.subtasks(id),
                         3 => v.links(id),
@@ -1220,6 +1542,7 @@ impl View {
                     }
                     6 => "Move up",
                     7 => "Move down",
+                    9 => text,
                     _ => "Delete task",
                 });
                 item.connect_activate(move |_| activate());
@@ -1228,7 +1551,7 @@ impl View {
         }
         menu.show_all();
         overflow.set_popup(Some(&menu));
-        row
+        task_context(&row, &menu)
     }
     fn confirm(&self, message: &str) -> bool {
         let dialog = gtk::MessageDialog::new(
@@ -1243,6 +1566,7 @@ impl View {
         result
     }
     pub fn show_queue(&self) {
+        self.notebook.set_current_page(Some(0));
         self.queue.show_all();
         self.queue.present();
     }
@@ -1278,6 +1602,7 @@ impl View {
         self.edit_task_for(id, interrupt, None);
     }
     fn edit_task_for(self: &Rc<Self>, id: Option<i64>, interrupt: bool, day: Option<String>) {
+        let interrupt = interrupt && self.is_focus_mode();
         let existing = id.and_then(|id| self.store.borrow().get(id).ok().flatten());
         let dialog = self.dialog(if interrupt {
             "Interrupt task"
@@ -1354,7 +1679,7 @@ impl View {
         date.set_text(&day.unwrap_or_else(focus_anchor_core::calendar::today));
         let kind = gtk::ComboBoxText::new();
         kind.append(Some("support"), "Quick task");
-        kind.append(Some("major"), "Focus session");
+        kind.append(Some("major"), "Larger task");
         kind.set_active_id(Some("support"));
         kind.set_hexpand(true);
         let bucket = gtk::ComboBoxText::new();
@@ -1397,16 +1722,18 @@ impl View {
         area.pack_start(&form_field("Task title", &title, None), false, false, 0);
         let choices = gtk::Box::new(Horizontal, 12);
         choices.set_homogeneous(true);
-        choices.pack_start(
-            &form_field(
-                "Task type",
-                &kind,
-                Some("Quick win or a longer block of work."),
-            ),
-            true,
-            true,
-            0,
-        );
+        if self.is_focus_mode() {
+            choices.pack_start(
+                &form_field(
+                    "Task size",
+                    &kind,
+                    Some("Quick win or a longer block of work."),
+                ),
+                true,
+                true,
+                0,
+            );
+        }
         choices.pack_start(
             &form_field(
                 "Add to",
@@ -1579,7 +1906,6 @@ impl View {
                 Ok(()) => {
                     self.refresh();
                     if interrupt {
-                        self.mode.set_active_id(Some("focus"));
                         self.timer.borrow_mut().running = true;
                         self.timer.borrow_mut().last = Instant::now();
                         self.update_timer_label();
@@ -1825,6 +2151,78 @@ impl View {
     fn settings(self: &Rc<Self>) {
         let page = gtk::Box::new(Vertical, 10);
         page.set_border_width(16);
+        page.pack_start(&form_field("Companion mode", &self.mode, Some("Focus timer for timed work; Task list for tasks without a timer. Applies immediately.")), false, false, 0);
+        page.pack_start(&self.show_pet, false, false, 0);
+        page.pack_start(
+            &label("Task management works with or without a pet.", "field-hint"),
+            false,
+            false,
+            0,
+        );
+        let width = gtk::SpinButton::with_range(280.0, 440.0, 20.0);
+        width.set_value(
+            self.prefs.borrow()["width"]
+                .as_i64()
+                .unwrap_or(340)
+                .clamp(280, 440) as f64,
+        );
+        let weak = Rc::downgrade(self);
+        width.connect_value_changed(move |width| {
+            if let Some(v) = weak.upgrade() {
+                let size = width.value_as_int().clamp(280, 440);
+                v.prefs.borrow_mut()["width"] = json!(size);
+                v.companion.set_size_request(size, -1);
+                v.pet.resize(1, 1);
+                v.persist();
+            }
+        });
+        page.pack_start(
+            &form_field(
+                "Panel width",
+                &width,
+                Some("280–440 pixels. Changes apply immediately."),
+            ),
+            false,
+            false,
+            0,
+        );
+        let pet_size = gtk::ComboBoxText::new();
+        for (id, name) in [("48", "Small"), ("64", "Medium"), ("80", "Large")] {
+            pet_size.append(Some(id), name);
+        }
+        let size = self.prefs.borrow()["size"].as_i64().unwrap_or(48);
+        pet_size.set_active_id(Some(if size <= 48 {
+            "48"
+        } else if size <= 64 {
+            "64"
+        } else {
+            "80"
+        }));
+        let weak = Rc::downgrade(self);
+        pet_size.connect_changed(move |size| {
+            if let Some(v) = weak.upgrade() {
+                v.prefs.borrow_mut()["size"] = json!(
+                    size.active_id()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .unwrap_or(48)
+                );
+                v.load_saved_pet();
+                v.persist();
+            }
+        });
+        page.pack_start(&form_field("Pet size", &pet_size, None), false, false, 0);
+        let animate = gtk::CheckButton::with_label("Animate pet");
+        animate.set_active(self.prefs.borrow()["animate"] != false);
+        let weak = Rc::downgrade(self);
+        animate.connect_toggled(move |button| {
+            if let Some(v) = weak.upgrade() {
+                v.prefs.borrow_mut()["animate"] = json!(button.is_active());
+                v.persist();
+            }
+        });
+        page.pack_start(&animate, false, false, 0);
+        let focus_fields = gtk::Box::new(Vertical, 10);
+        page.pack_start(&focus_fields, false, false, 0);
         let mut fields = vec![];
         for (key, name) in [
             ("timebox_minutes", "Timebox (minutes)"),
@@ -1837,15 +2235,15 @@ impl View {
             ("chat_keywords", "Chat keywords"),
             ("entertainment_keywords", "Distraction keywords"),
         ] {
-            page.pack_start(&label(name, "hud-step"), false, false, 0);
+            focus_fields.pack_start(&label(name, "hud-step"), false, false, 0);
             let entry = gtk::Entry::new();
             entry.set_text(&self.store.borrow().setting(key));
-            page.pack_start(&entry, false, false, 0);
+            focus_fields.pack_start(&entry, false, false, 0);
             fields.push((key, entry));
         }
         let guard = gtk::CheckButton::with_label("Detour Guard");
         guard.set_active(self.store.borrow().setting("guard_enabled") == "1");
-        page.pack_start(&guard, false, false, 0);
+        focus_fields.pack_start(&guard, false, false, 0);
         let save = button("Save", "fa-btn-primary");
         let weak = Rc::downgrade(self);
         save.connect_clicked(move |_| {
@@ -1882,7 +2280,13 @@ impl View {
                 }
             }
         });
-        page.pack_start(&save, false, false, 0);
+        focus_fields.pack_start(&save, false, false, 0);
+        focus_fields.show_all();
+        focus_fields.set_no_show_all(true);
+        focus_fields.set_visible(self.is_focus_mode());
+        self.mode.connect_changed(move |mode| {
+            focus_fields.set_visible(mode.active_id().as_deref() != Some("tasks"))
+        });
         let pet = button("Choose or import pet", "fa-btn");
         let weak = Rc::downgrade(self);
         pet.connect_clicked(move |_| {
@@ -1904,10 +2308,41 @@ impl View {
             }
         });
         page.pack_start(&quit, false, false, 0);
+        page.pack_start(
+            &label("Keyboard shortcuts", "section-title"),
+            false,
+            false,
+            12,
+        );
+        page.pack_start(
+            &label("While Anchor is focused", "field-hint"),
+            false,
+            false,
+            0,
+        );
+        for (key, action) in [
+            ("Ctrl+N", "Add task"),
+            ("Ctrl+1", "Tasks"),
+            ("Ctrl+2", "Activity"),
+            ("Ctrl+,", "Settings"),
+            ("Esc", "Close window / collapse panels"),
+        ] {
+            let row = gtk::Box::new(Horizontal, 12);
+            row.pack_start(&label(action, "hud-step"), true, true, 0);
+            row.pack_end(&label(key, "hud-step"), false, false, 0);
+            page.pack_start(&row, false, false, 0);
+        }
         self.notebook
             .append_page(&scroll(&page), Some(&gtk::Label::new(Some("Settings"))));
     }
     fn load_saved_pet(&self) {
+        if !self.show_pet.is_active() {
+            *self.animation.borrow_mut() = None;
+            self.image.hide();
+            self.import.hide();
+            self.pet.resize(1, 1);
+            return;
+        }
         let path = self.prefs.borrow()["petManifest"]
             .as_str()
             .map(PathBuf::from);
@@ -1915,7 +2350,7 @@ impl View {
             match pets::read_manifest(&path, "Selected").and_then(|pet| {
                 let sprite = Sprite::load(
                     &pet,
-                    self.prefs.borrow()["size"].as_i64().unwrap_or(72) as i32,
+                    self.prefs.borrow()["size"].as_i64().unwrap_or(48) as i32,
                 )?;
                 Ok((pet, sprite))
             }) {
@@ -1938,6 +2373,7 @@ impl View {
         }
         self.image.set_visible(self.animation.borrow().is_some());
         self.import.set_visible(self.animation.borrow().is_none());
+        self.pet.resize(1, 1);
     }
     fn pet_tile(pet: Option<&pets::Pet>) -> gtk::Box {
         let tile = gtk::Box::new(Vertical, 6);
@@ -2109,14 +2545,15 @@ impl View {
                     if let Err(e) = self.store.borrow().set("pet_enabled", "1") {
                         self.fail(e);
                     }
-                    self.load_saved_pet();
+                    if self.show_pet.is_active() {
+                        self.load_saved_pet();
+                    } else {
+                        self.show_pet.set_active(true);
+                    }
                 }
                 None => {
-                    self.prefs
-                        .borrow_mut()
-                        .as_object_mut()
-                        .map(|p| p.remove("petManifest"));
                     self.prefs.borrow_mut()["petMode"] = json!("none");
+                    self.show_pet.set_active(false);
                     *self.animation.borrow_mut() = None;
                     self.image.hide();
                     self.import.show();
@@ -2128,54 +2565,9 @@ impl View {
         dispose(dialog);
     }
     fn pet_menu(self: &Rc<Self>, event: &gdk::EventButton) {
-        let menu = gtk::Menu::new();
-        for (name, action) in [
-            ("Choose or import pet", 0),
-            ("Small", 1),
-            ("Medium", 2),
-            ("Large", 3),
-            ("Pause or resume animation", 4),
-            ("Task manager", 5),
-            ("Activity", 6),
-            ("Quit", 7),
-        ] {
-            let item = gtk::MenuItem::with_label(name);
-            let weak = Rc::downgrade(self);
-            item.connect_activate(move |_| {
-                if let Some(v) = weak.upgrade() {
-                    match action {
-                        0 => v.choose_pet(),
-                        1..=3 => {
-                            v.prefs.borrow_mut()["size"] = json!(match action {
-                                1 => 56,
-                                2 => 72,
-                                _ => 96,
-                            });
-                            v.load_saved_pet();
-                            v.persist();
-                        }
-                        4 => {
-                            let animate = v.prefs.borrow()["animate"] != false;
-                            v.prefs.borrow_mut()["animate"] = json!(!animate);
-                            v.persist();
-                        }
-                        5 => v.show_queue(),
-                        6 => {
-                            v.show_queue();
-                            v.notebook.set_current_page(Some(3));
-                        }
-                        _ => {
-                            v.shutdown();
-                            v.app.quit();
-                        }
-                    }
-                }
-            });
-            menu.append(&item);
-        }
-        menu.show_all();
-        menu.popup_at_pointer(Some(event));
+        self.quick_menu(event);
     }
+
     fn card(
         &self,
         title: &str,
@@ -2288,6 +2680,8 @@ impl View {
             ("Calendar", 2),
             ("Activity", 3),
             ("Choose pet…", 4),
+            ("Settings", 5),
+            ("Quit Anchor", 6),
         ] {
             let item = gtk::MenuItem::with_label(title);
             let weak = Rc::downgrade(self);
@@ -2301,7 +2695,15 @@ impl View {
                             v.show_queue();
                             v.notebook.set_current_page(Some(3));
                         }
-                        _ => v.choose_pet(),
+                        4 => v.choose_pet(),
+                        5 => {
+                            v.show_queue();
+                            v.notebook.set_current_page(Some(5));
+                        }
+                        _ => {
+                            v.shutdown();
+                            v.app.quit();
+                        }
                     }
                 }
             });
@@ -2313,6 +2715,12 @@ impl View {
 
     fn toggle_activity(self: &Rc<Self>) {
         self.expanded.set(!self.expanded.get());
+        if self.expanded.get() {
+            self.tasks_expanded.set(false);
+            self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
+            self.refresh_task_preview();
+            self.persist();
+        }
         self.refresh_pet_cards();
     }
     fn refresh_pet_cards(self: &Rc<Self>) {
@@ -2327,8 +2735,9 @@ impl View {
         } else {
             format!("Activity {active}")
         });
-        self.activity
-            .set_tooltip_text(Some(&format!("Activity · {active} active sessions")));
+        self.activity.set_tooltip_text(Some(&format!(
+            "Activity · {active} active sessions · Ctrl+2"
+        )));
         let heading = label("Agent activity", "field-label");
         heading.set_margin_start(10);
         heading.set_margin_top(10);
@@ -2393,7 +2802,7 @@ impl View {
             child.show_all();
         }
         self.pet_cards.set_visible(self.expanded.get());
-        if self.no_pet || self.store.borrow().setting("pet_enabled") == "0" {
+        if self.no_pet {
             self.pet.hide();
         } else {
             self.pet.show();
@@ -2497,8 +2906,8 @@ impl View {
         }
     }
     fn toggle_timer(&self) {
-        if self.mode.active_id().as_deref() == Some("tasks") {
-            self.mode.set_active_id(Some("focus"));
+        if !self.is_focus_mode() {
+            return;
         }
         let mut timer = self.timer.borrow_mut();
         if timer.active.is_none() {
@@ -2770,7 +3179,8 @@ impl View {
         self.update_timer_label();
         let state = self.pet_motion.borrow_mut().update(
             &self.sessions.borrow(),
-            self.timer.borrow().running,
+            self.timer.borrow().running
+                || (!self.is_focus_mode() && self.progress_id.get().is_some()),
             self.started.elapsed().as_secs_f64(),
         );
         let row = state.row();
@@ -2939,6 +3349,10 @@ impl View {
                         v.title.text().contains("Native Rust task"),
                     ),
                     ("Queue pages", v.notebook.n_pages() == 6),
+                    (
+                        "Mode selector is in Settings, outside the companion",
+                        v.mode.toplevel().as_ref() == Some(v.queue.upcast_ref()),
+                    ),
                     ("BB, Codex, and Claude icons", crate::icons::available()),
                     (
                         "Default pet renders",
@@ -2948,7 +3362,7 @@ impl View {
                     ),
                     (
                         "One compact floating window",
-                        v.hud == v.pet && v.pet.size().0 <= 290,
+                        v.hud == v.pet && v.pet.size().0 <= 460,
                     ),
                     ("Running cards", v.pet_cards.children().len() >= 2),
                     (
@@ -2995,6 +3409,7 @@ impl View {
                 ));
                 v.toggle.emit_clicked();
                 v.toggle.emit_clicked();
+                v.tasks_expanded.set(true);
                 v.mode.set_active_id(Some("tasks"));
                 checks.push((
                     "Task list mode pauses focus and shows tasks",
@@ -3006,6 +3421,70 @@ impl View {
                             .all(|child| child.is_visible())
                         && !v.time.parent().unwrap().is_visible(),
                 ));
+                fn settle_layout() {
+                    let loop_ = glib::MainLoop::new(None, false);
+                    let stop = loop_.clone();
+                    glib::timeout_add_local_once(Duration::from_millis(200), move || stop.quit());
+                    loop_.run();
+                }
+                settle_layout();
+                let open_height = v.pet.size().1;
+                v.tasks_toggle.emit_clicked();
+                settle_layout();
+                let closed_height = v.pet.size().1;
+                checks.push((
+                    "Tasks button collapses the list",
+                    !v.task_preview.is_visible(),
+                ));
+                checks.push((
+                    "Collapsing tasks shrinks the actual window",
+                    closed_height < open_height,
+                ));
+                v.tasks_toggle.emit_clicked();
+                settle_layout();
+                checks.push(("Tasks button expands the list", v.task_preview.is_visible()));
+                checks.push((
+                    "Expanding tasks grows the actual window",
+                    v.pet.size().1 > closed_height,
+                ));
+                v.toggle.emit_clicked();
+                checks.push((
+                    "Task list rejects timer start without changing mode",
+                    !v.timer.borrow().running && !v.is_focus_mode(),
+                ));
+                v.navigation_key(
+                    gdk::keys::constants::_1,
+                    gdk::ModifierType::CONTROL_MASK,
+                    false,
+                );
+                checks.push((
+                    "Ctrl+1 collapses the task list",
+                    !v.task_preview.is_visible(),
+                ));
+                v.navigation_key(
+                    gdk::keys::constants::_1,
+                    gdk::ModifierType::CONTROL_MASK,
+                    false,
+                );
+                fn find_width(widget: &gtk::Widget) -> Option<gtk::SpinButton> {
+                    if let Some(spin) = widget.downcast_ref::<gtk::SpinButton>() {
+                        return Some(spin.clone());
+                    }
+                    widget
+                        .downcast_ref::<gtk::Container>()
+                        .and_then(|c| c.children().iter().find_map(find_width))
+                }
+                if let Some(width) = find_width(v.queue.upcast_ref()) {
+                    let before = width.value();
+                    width.set_value(380.0);
+                    checks.push((
+                        "Panel width setting applies and persists",
+                        v.companion.width_request() == 380 && v.prefs.borrow()["width"] == 380,
+                    ));
+                    width.set_value(before);
+                } else {
+                    checks.push(("Panel width setting applies and persists", false));
+                }
                 checks.push((
                     "Task list mode persists",
                     v.store.borrow().setting("companion_mode") == "tasks",
@@ -3130,7 +3609,8 @@ impl View {
                 v.mode.set_active_id(Some("tasks"));
                 fn quick_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
                     if let Some(button) = widget.downcast_ref::<gtk::Button>()
-                        && button.label().as_deref() == Some(name)
+                        && (button.label().as_deref() == Some(name)
+                            || button.tooltip_text().as_deref() == Some(name))
                     {
                         return Some(button.clone());
                     }
@@ -3140,7 +3620,7 @@ impl View {
                             .find_map(|child| quick_button(child, name))
                     })
                 }
-                if let Some(edit) = quick_button(v.task_preview.upcast_ref(), "Edit") {
+                if let Some(edit) = quick_button(v.task_preview.upcast_ref(), "Edit task") {
                     let before = v.store.borrow().list("today").unwrap()[0].clone();
                     answer(false, None);
                     edit.emit_clicked();
@@ -3163,6 +3643,17 @@ impl View {
                     ));
                 }
                 let completing = v.store.borrow().list("today").unwrap()[0].id;
+                v.mark_progress(Some(completing));
+                if v.tasks_expanded.get() {
+                    v.toggle_tasks();
+                }
+                checks.push((
+                    "In-progress marker stays above a collapsed task list",
+                    v.progress_marker.is_visible()
+                        && !v.task_preview.is_visible()
+                        && !v.timer.borrow().running,
+                ));
+                v.toggle_tasks();
                 if let Some(done) = quick_button(v.task_preview.upcast_ref(), "Done") {
                     done.emit_clicked();
                 }
@@ -3173,6 +3664,11 @@ impl View {
                         .get(completing)
                         .unwrap()
                         .is_some_and(|task| task.bucket == "done"),
+                ));
+                checks.push((
+                    "Completing a task clears its progress marker",
+                    !v.progress_marker.is_visible()
+                        && v.store.borrow().setting("task_in_progress").is_empty(),
                 ));
                 v.mode.set_active_id(Some("focus"));
                 let picker_path = dir.join("picker.png");
@@ -3302,6 +3798,18 @@ impl View {
                     eprintln!("Smoke import: {e}");
                     checks.push(("Import/render", false));
                 }
+                let selected_package = v.prefs.borrow()["petManifest"].clone();
+                v.show_pet.set_active(false);
+                v.refresh_pet_cards();
+                checks.push((
+                    "Pet is optional; controls remain visible",
+                    !v.image.is_visible() && v.pet.is_visible(),
+                ));
+                v.show_pet.set_active(true);
+                checks.push((
+                    "Re-enabling pet preserves its package",
+                    v.image.is_visible() && v.prefs.borrow()["petManifest"] == selected_package,
+                ));
                 let saved_sessions = v.sessions.borrow().clone();
                 let saved_running = v.timer.borrow().running;
                 for (name, status, action, manual, row) in [

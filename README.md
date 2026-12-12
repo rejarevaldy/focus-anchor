@@ -4,26 +4,33 @@ Lightweight Linux task companion, written in Rust with GTK 3 and SQLite. Keeps t
 Focus Anchor task workflow, with a compact floating HUD, optional imported pet, and
 BB, Codex, and Claude activity cards.
 
-The native Linux interface follows the current upstream graphite palette and
+The native Linux interface follows the upstream slate palette and
 compact task hierarchy. The floating controls share one window with the pet;
 secondary task actions live in menus instead of an always-visible toolbar.
-References: [upstream HUD](https://github.com/siluthfi/focus-anchor/blob/main/app/src/views/Hud.tsx),
-[upstream pet](https://github.com/siluthfi/focus-anchor/blob/main/app/src/views/Pet.tsx),
-and [Pets controls](https://learn.chatgpt.com/docs/pets).
+Reference palette: [upstream main GTK styles](https://github.com/siluthfi/focus-anchor/blob/main/focus_anchor/styles.py).
+Reference interaction: [Pets controls](https://learn.chatgpt.com/docs/pets).
 
 ## Task management
 
-The companion has two modes, selected in its header:
+The companion has two modes, selected in **Settings → Companion mode**:
 
 - **Focus timer** shows the active task, next step, and Start/Pause controls.
-- **Task list** shows today's tasks with quick **Done** and **Edit** buttons. Switching to this mode pauses the timer and focus reminders.
+- **Task list** shows today's tasks with **Done** and edit actions aligned on the right, with no timer or Start focus controls. Switching to this mode pauses the timer and focus reminders.
 
-Each task also has a menu for Start focus, subtasks, moving to Inbox, and deleting with confirmation.
+In Task list mode, choose **Mark in progress** from a task menu to pin its name
+above Anchor. This marker stays visible when the list is collapsed, without a
+timer or mode switch. Complete the task or use **Clear in progress** to remove it.
+
+Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
+
+In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. The list starts collapsed and remembers your choice. The 48-pixel default pet sits above a 340-pixel panel. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
 
 The current date stays visible. **Tasks** opens your task list; **Activity** opens
 BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
 or Calendar in Tasks/More to browse scheduled work. Drag the pet or the grip in its
 header to move the companion; the position is saved across restarts.
+
+Keyboard shortcuts work while Anchor is focused: Ctrl+N for Add task, Ctrl+1 for Tasks, Ctrl+2 for Activity, Ctrl+, for Settings, and Escape to close/collapse. They are also listed in Settings.
 
 New tasks need only a title. Task type, queue, and scheduled date have persistent
 labels; next step, due time, and notes are under **More details**. Future tasks
@@ -75,6 +82,11 @@ focus-anchor --export today  # Markdown: today, week, or all
 ```
 
 ## Pets
+
+Pets are optional. Turn **Show pet** off in Settings to keep the compact task
+controls without an avatar; enabling it again restores the selected package.
+The default avatar size is 48 pixels. The floating panel remains usable without
+importing or selecting any pet.
 
 The picker includes Default (the existing Anchor app icon), None (controls only), and local packages. Existing selections are preserved. Choose a local package
 in Settings, or import a folder, `pet.json`, or ZIP. Import copies the manifest

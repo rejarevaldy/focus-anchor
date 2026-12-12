@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch, createResource, createSignal, onMount, type JSX } from "solid-js";
 import { call, on, popupMenu, win, type DoneView, type HudView, type QueueView, type TaskCard } from "../api";
 import { t } from "../i18n";
-import { Btn, KindPicker, StepLine, TimeLine, useEscape } from "../ui";
+import { Btn, KindPicker, StepLine, TimeLine, useEscape, useNavigationShortcuts } from "../ui";
 import { SubtaskList, ThreadChips } from "./Lists";
 import Settings from "./Settings";
 import Calendar from "./Calendar";
@@ -32,6 +32,7 @@ export default function Queue(props: { params: Record<string, string> }) {
     await win.show();
   });
   useEscape(() => void win.close());
+  useNavigationShortcuts({capture:()=>void call("open_window",{kind:"capture",params:{}}),tasks:()=>setTab("today"),activity:()=>setTab("activity"),settings:()=>setTab("settings")});
 
   const quickAdd = async () => {
     if (!title().trim()) return;
@@ -53,7 +54,7 @@ export default function Queue(props: { params: Record<string, string> }) {
 
   const Header = (p: { task: TaskCard; rank?: number; active?: boolean; doneTime?: string }) => (
     <div class="row top">
-      <Show when={p.rank !== undefined}>
+      <Show when={p.rank !== undefined&&hud()?.companion_mode!=="tasks"}>
         <span class={`rank ${p.active ? "on" : ""}`} style={{ "padding-top": "2px" }}>#{p.rank}</span>
       </Show>
       <span class="task-title grow wrap" style={{ "user-select": "text" }}>{p.task.title}</span>
@@ -63,7 +64,7 @@ export default function Queue(props: { params: Record<string, string> }) {
       <Show when={p.task.due_time}>
         <span class="meta due">{p.task.due_time}</span>
       </Show>
-      <span class="meta">{t(`kind.${p.task.kind}`)}</span>
+      <Show when={hud()?.companion_mode!=="tasks"}><span class="meta">{t(`kind.${p.task.kind}`)}</span></Show>
     </div>
   );
 
@@ -95,16 +96,17 @@ export default function Queue(props: { params: Record<string, string> }) {
   );
 
   const TaskCardView = (p: { task: TaskCard; rank?: number; total: number; today: boolean; waiting?: boolean }) => {
-    const active = () => p.today && p.rank === 1;
+    const active = () => hud()?.companion_mode!=="tasks" && p.today && p.rank === 1;
     const more = () =>
       popupMenu([
+        ...(hud()?.companion_mode==="tasks"?[{text:hud()?.progress_task?.id===p.task.id?"Clear in progress":"Mark in progress",action:()=>void call("set_task_progress",{id:hud()?.progress_task?.id===p.task.id?null:p.task.id})}]:[]),
         { text: t("common.edit"), action: () => void open("edit", p.task.id) },
         ...(p.today ? [{ text: t("queue.to_inbox"), action: () => void op("bucket", p.task.id, "inbox") }] : []),
         "-",
         { text: t("common.delete"), action: () => setConfirm(p.task.id) },
       ]);
     return (
-      <div class={`card ${active() ? "active" : p.waiting ? "waiting" : ""}`}>
+      <div class={`card ${active()||(hud()?.companion_mode==="tasks"&&hud()?.progress_task?.id===p.task.id) ? "active" : p.waiting ? "waiting" : ""}`} onContextMenu={event=>{event.preventDefault();void more();}}>
         <Header task={p.task} rank={p.rank} active={active()} />
         <Show when={active()}>
           <TimeLine progress={hud()?.progress ?? 0} tone={hud()?.tone ?? "paused"} />
@@ -117,7 +119,7 @@ export default function Queue(props: { params: Record<string, string> }) {
               fallback={<Btn variant="primary" icon="arrow-up" label={t("queue.to_today")} onClick={() => void op("bucket", p.task.id, "today")} />}
             >
               <Btn icon="check" tone="done" label={t("hud.done")} onClick={() => void call("complete_task", { id: p.task.id })} />
-              <Show when={(p.rank ?? 1) > 1}>
+              <Show when={hud()?.companion_mode!=="tasks"&&(p.rank ?? 1)>1}>
                 <Btn icon="to-top" label={t("queue.make_first")} onClick={() => void op("top", p.task.id)} />
               </Show>
             </Show>
@@ -186,21 +188,21 @@ export default function Queue(props: { params: Record<string, string> }) {
     const today = () => q()?.today ?? [];
     const waiting = () => Math.max(0, today().length - max());
     const summary = () =>
-      waiting()
+      hud()?.companion_mode==="tasks"?`${today().length} tasks · ${q()?.done_today??0} done today`:waiting()
         ? t("queue.summary_waiting", { active: Math.min(today().length, max()), max: max(), waiting: waiting(), done: q()?.done_today ?? 0 })
         : t("queue.summary", { active: Math.min(today().length, max()), max: max(), done: q()?.done_today ?? 0 });
     return (
       <>
         <div class="row" style={{ padding: "12px 0 8px" }}>
           <span class="muted grow">{summary()}</span>
-          <Btn variant="ghost" icon="sort" label={t("queue.sort_quick")} title={t("queue.sort_quick_tip")} onClick={() => void op("sort", 0)} />
+          <Show when={hud()?.companion_mode!=="tasks"}><Btn variant="ghost" icon="sort" label={t("queue.sort_quick")} title={t("queue.sort_quick_tip")} onClick={() => void op("sort", 0)} /></Show>
         </div>
         <div class="scroll grow col" style={{ "padding-right": "8px", "padding-bottom": "12px" }}>
           <Show when={today().length} fallback={<div class="empty task-empty"><strong>Your task list is empty</strong><span>Add something to work on. Agent threads are in Activity.</span><Btn icon="plus" variant="primary" label="Add task" onClick={()=>void call("open_window",{kind:"capture",params:{}})}/></div>}>
             <For each={today()}>
               {(task, i) => (
                 <>
-                  <Show when={i() === max()}>
+                  <Show when={hud()?.companion_mode!=="tasks"&&i() === max()}>
                     <div class="divider">{t("queue.waiting_divider", { max: max() })}</div>
                   </Show>
                   <TaskCardView task={task} rank={i() + 1} total={today().length} today waiting={i() >= max()} />
@@ -261,7 +263,7 @@ export default function Queue(props: { params: Record<string, string> }) {
           onInput={(e) => setTitle(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && void quickAdd()}
         />
-        <KindPicker value={kind()} onChange={setKind} />
+        <Show when={hud()?.companion_mode!=="tasks"}><KindPicker value={kind()} onChange={setKind} /></Show>
         <Btn variant="primary" icon="plus" label={t("common.add")} onClick={() => void quickAdd()} />
       </div>
       <div style={{ flex: "1", display: "flex", "flex-direction": "column", "min-height": "0" }}>

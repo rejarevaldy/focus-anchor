@@ -151,6 +151,8 @@ export function Notes(props: { params: Record<string, string> }) {
 export function EditTask(props: { params: Record<string, string> }) {
   const id = Number(props.params.task_id);
   const [task] = createResource(() => call<TaskCard | null>("get_task", { id }));
+  const [settings]=createResource(()=>call<{settings:Record<string,string>}>("settings_view"));
+  const focusMode=()=>!!settings()&&settings()!.settings.companion_mode!=="tasks";
   const [kind, setKind] = createSignal<string | null>(null);
   const [error,setError]=createSignal("");
   const [saving,setSaving]=createSignal(false);
@@ -169,8 +171,8 @@ export function EditTask(props: { params: Record<string, string> }) {
   };
   return <Show when={task()}><Dialog width={480} title="Edit task" heading="Update the plan without losing your place." onEnter={()=>void save()}>
     <label class="form-field" for="edit-title"><span class="field-label">Task title</span><input id="edit-title" ref={focusSoon} class="input large" value={task()!.title} onInput={e=>(v.title=e.currentTarget.value)}/></label>
-    <div class="form-columns">
-      <label class="form-field" for="edit-kind"><span class="field-label">Task type</span><select id="edit-kind" class="select" value={kind()??task()!.kind} onChange={e=>setKind(e.currentTarget.value)}><option value="support">Quick task</option><option value="major">Focus session</option></select></label>
+    <div class={focusMode()?"form-columns":"col"}>
+<Show when={focusMode()}>      <label class="form-field" for="edit-kind"><span class="field-label">Task size</span><select id="edit-kind" class="select" value={kind()??task()!.kind} onChange={e=>setKind(e.currentTarget.value)}><option value="support">Quick task</option><option value="major">Larger task</option></select></label></Show>
       <label class="form-field" for="edit-date"><span class="field-label">Scheduled date</span><input id="edit-date" class="input" type="date" value={task()!.scheduled_date} onInput={e=>(v.date=e.currentTarget.value)}/></label>
     </div>
     <label class="form-field" for="edit-step"><span class="field-label">Next step</span><input id="edit-step" class="input" placeholder="A small action to help you get started" value={task()!.next_step} onInput={e=>(v.step=e.currentTarget.value)}/></label>

@@ -11,7 +11,7 @@ use focus_anchor_core::store::{
 };
 use focus_anchor_core::{Subtask, Task, TaskThreadLink};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
@@ -93,6 +93,15 @@ pub async fn complete_active(app: AppHandle, ctl: State<'_, Controller>) -> Res<
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn set_task_progress(
+    app: AppHandle,
+    ctl: State<'_, Controller>,
+    id: Option<i64>,
+) -> Res<()> {
+    ctl.act(&app, |inner, _| inner.set_progress(id))
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn complete_task(app: AppHandle, ctl: State<'_, Controller>, id: i64) -> Res<()> {
     ctl.act(&app, |i, fx| i.complete_task(id, fx));
     Ok(())
@@ -128,6 +137,9 @@ pub async fn open_window(
     kind: String,
     mut params: HashMap<String, String>,
 ) -> Res<()> {
+    if kind == "queue" {
+        params.entry("tab".into()).or_insert_with(|| "today".into());
+    }
     if kind == "calendar" || kind == "activity" {
         params.insert("tab".into(), kind.clone());
     }
@@ -609,7 +621,7 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
     let inner = ctl.lock();
     let wanted = inner.store.get_setting("pet_id");
     let pets = discover_pets(None);
-    let chosen = if wanted == "none" {
+    let chosen = if wanted == "none" || !inner.store.get_bool_setting("pet_enabled") {
         None
     } else {
         pets.iter()
@@ -628,13 +640,11 @@ pub async fn pet_init(ctl: State<'_, Controller>) -> Res<Value> {
         None => Value::Null,
     };
     out["pets"] = json!(list);
-    out["size"] = json!(
-        inner
-            .store
-            .get_setting("pet_size")
-            .parse::<u32>()
-            .unwrap_or(72)
-    );
+    out["size"] = json!(inner
+        .store
+        .get_setting("pet_size")
+        .parse::<u32>()
+        .unwrap_or(48));
     Ok(out)
 }
 
@@ -708,8 +718,12 @@ pub async fn select_pet(app: AppHandle, ctl: State<'_, Controller>, id: String) 
         return Err("Pet not found".into());
     }
     ctl.act(&app, |i, fx| {
-        let _ = i.store.set_setting("pet_id", &id);
-        let _ = i.store.set_setting("pet_enabled", "1");
+        if id != "none" {
+            let _ = i.store.set_setting("pet_id", &id);
+        }
+        let _ = i
+            .store
+            .set_setting("pet_enabled", if id == "none" { "0" } else { "1" });
         fx.push(Effect::PetVisible(true));
         fx.push(Effect::Pet(json!({ "type": "reload" })));
     });

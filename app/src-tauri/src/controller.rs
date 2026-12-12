@@ -13,7 +13,7 @@ use focus_anchor_core::{
     DetourGuard, GuardConfig, GuardState, Store, Subtask, Task, TaskThreadLink,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{bb_io, winsys};
@@ -35,6 +35,7 @@ pub enum Effect {
 #[derive(Serialize, Clone)]
 pub struct HudView {
     pub task: Option<Task>,
+    pub progress_task: Option<Task>,
     pub depth: i64,
     pub subtasks: Vec<Subtask>,
     pub links: Vec<TaskThreadLink>,
@@ -118,6 +119,46 @@ impl Inner {
         inner
     }
 
+    pub fn progress_task(&self) -> Option<Task> {
+        let value = self.store.get_setting("task_in_progress");
+        let task = value
+            .parse::<i64>()
+            .ok()
+            .and_then(|id| self.store.get_task(id).ok().flatten())
+            .filter(|task| task.bucket == "today");
+        if task.is_none() && !value.is_empty() {
+            let _ = self.store.set_setting("task_in_progress", "");
+        }
+        task
+    }
+    pub fn set_progress(&mut self, id: Option<i64>) -> Result<(), String> {
+        if self.store.get_setting("companion_mode") != "tasks" {
+            return Err("In progress markers belong to Task list mode".into());
+        }
+        if let Some(id) = id {
+            let task = self
+                .store
+                .get_task(id)
+                .map_err(|e| e.to_string())?
+                .ok_or("Task not found")?;
+            if task.bucket == "done" {
+                return Err("Reopen the task first".into());
+            }
+            if task.bucket != "today" {
+                self.store
+                    .move_bucket(id, "today", false)
+                    .map_err(|e| e.to_string())?;
+            }
+            self.store
+                .set_setting("task_in_progress", &id.to_string())
+                .map_err(|e| e.to_string())
+        } else {
+            self.store
+                .set_setting("task_in_progress", "")
+                .map_err(|e| e.to_string())
+        }
+    }
+
     pub fn now_secs(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
@@ -182,6 +223,7 @@ impl Inner {
             self.banner_until = None;
         }
         HudView {
+            progress_task: self.progress_task(),
             companion_mode: self.store.get_setting("companion_mode"),
             pet_animation: focus_anchor_core::pet_motion::State::Idle,
             can_return: self.resolve_return_window(task.as_ref()).is_some(),
@@ -252,6 +294,9 @@ impl Inner {
     // ------------------------------------------------------------------ core actions
 
     pub fn toggle_focus(&mut self, fx: &mut Vec<Effect>) {
+        if self.store.get_setting("companion_mode") == "tasks" {
+            return;
+        }
         if !self.focus_running {
             if self.active().is_none() {
                 fx.push(Effect::Open("capture", vec![]));
@@ -282,8 +327,10 @@ impl Inner {
         self.detour = None;
         if let Some(r) = &resumed {
             self.flash(tr("banner.done_resume", &[("title", &r.title)]), 7.0);
-            if let Some(win) = r.last_work_window_id {
-                fx.push(Effect::Activate(win));
+            if self.store.get_setting("companion_mode") != "tasks" {
+                if let Some(win) = r.last_work_window_id {
+                    fx.push(Effect::Activate(win));
+                }
             }
         } else if let Some(next) = self.active() {
             self.flash(tr("banner.done_next", &[("title", &next.title)]), 5.0);
@@ -364,12 +411,11 @@ impl Inner {
         date: &str,
     ) -> Result<(), String> {
         focus_anchor_core::calendar::validate_date(date).map_err(|e| e.to_string())?;
-        if as_sela {
+        if as_sela && self.store.get_setting("companion_mode") != "tasks" {
             let (new_t, prev) = self
                 .store
                 .interrupt_with_new_task_on(title, kind, next_step, due_time, description, date)
                 .map_err(|e| e.to_string())?;
-            let _ = self.store.set_setting("companion_mode", "focus");
             self.timebox_remaining = self.timebox_seconds() as f64;
             self.focus_running = true;
             self.last_tick = Instant::now();
@@ -649,11 +695,11 @@ impl Inner {
             self.flash(tr("banner.no_pet", &[("path", &dir)]), 5.0);
             return;
         }
-        let show = !self.pet_visible;
+        let show = !self.store.get_bool_setting("pet_enabled");
         let _ = self
             .store
             .set_setting("pet_enabled", if show { "1" } else { "0" });
-        fx.push(Effect::PetVisible(show));
+        fx.push(Effect::Pet(json!({"type":"reload"})));
         if show {
             fx.push(self.pet_reaction("waving", self.pet_status_summary(), 2.5, 6.0, "info"));
         }
@@ -663,10 +709,13 @@ impl Inner {
         let old_timebox = self.store.get_setting("timebox_minutes");
         let old_lang = self.store.get_setting("language");
         let old_pet = self.store.get_setting("pet_id");
+        let old_avatar = self.store.get_bool_setting("pet_enabled");
+        let old_size = self.store.get_setting("pet_size");
         let old_hotkey = self.store.get_setting("capture_hotkey");
         let old_autostart = self.store.get_bool_setting("autostart");
         let allowed = [
             "companion_mode",
+            "companion_width",
             "timebox_minutes",
             "max_active_today",
             "guard_enabled",
@@ -675,6 +724,7 @@ impl Inner {
             "chat_keywords",
             "entertainment_keywords",
             "pet_enabled",
+            "pet_size",
             "bb_monitor_enabled",
             "pet_id",
             "language",
@@ -682,6 +732,20 @@ impl Inner {
             "autostart",
         ];
         for (k, v) in values {
+            if k == "companion_width" {
+                if let Ok(width) = v.parse::<u32>() {
+                    let _ = self
+                        .store
+                        .set_setting(k, &width.clamp(280, 440).to_string());
+                }
+                continue;
+            }
+            if k == "pet_size" {
+                if let Ok(size) = v.parse::<u32>() {
+                    let _ = self.store.set_setting(k, &size.clamp(48, 128).to_string());
+                }
+                continue;
+            }
             if allowed.contains(&k.as_str()) && !(k == "pet_id" && v.is_empty()) {
                 let _ = self.store.set_setting(k, v.trim());
             }
@@ -695,10 +759,13 @@ impl Inner {
         if !self.focus_running && old_timebox != self.store.get_setting("timebox_minutes") {
             self.timebox_remaining = self.timebox_seconds() as f64;
         }
-        if self.store.get_setting("pet_id") != old_pet {
+        if self.store.get_setting("pet_id") != old_pet
+            || old_size != self.store.get_setting("pet_size")
+            || old_avatar != self.store.get_bool_setting("pet_enabled")
+        {
             fx.push(Effect::Pet(json!({ "type": "reload" })));
         }
-        let want_pet = self.store.get_bool_setting("pet_enabled") && self.pet_available();
+        let want_pet = self.pet_available();
         if want_pet != self.pet_visible {
             fx.push(Effect::PetVisible(want_pet));
         }
@@ -755,17 +822,19 @@ impl Controller {
         };
         let now = self.lock().now_secs();
         for effect in &fx {
-            if let Effect::Pet(value) = effect
-                && value["type"] == "reaction"
-                && let Some(state) = value["state"]
-                    .as_str()
-                    .and_then(focus_anchor_core::pet_motion::State::from_name)
-            {
-                let mut motion = self.motion.lock().unwrap_or_else(|e| e.into_inner());
-                if state == focus_anchor_core::pet_motion::State::Completed {
-                    motion.completed(now);
-                } else {
-                    motion.react(state, now, value["duration"].as_f64().unwrap_or(2.0));
+            if let Effect::Pet(value) = effect {
+                if value["type"] == "reaction" {
+                    if let Some(state) = value["state"]
+                        .as_str()
+                        .and_then(focus_anchor_core::pet_motion::State::from_name)
+                    {
+                        let mut motion = self.motion.lock().unwrap_or_else(|e| e.into_inner());
+                        if state == focus_anchor_core::pet_motion::State::Completed {
+                            motion.completed(now);
+                        } else {
+                            motion.react(state, now, value["duration"].as_f64().unwrap_or(2.0));
+                        }
+                    }
                 }
             }
         }
@@ -788,7 +857,12 @@ impl Controller {
             .motion
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .update(&sessions, view.focus_running, now);
+            .update(
+                &sessions,
+                view.focus_running
+                    || (view.companion_mode == "tasks" && view.progress_task.is_some()),
+                now,
+            );
         view
     }
 

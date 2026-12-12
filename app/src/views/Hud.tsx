@@ -103,13 +103,13 @@ export default function Hud() {
         <Show when={(v()?.depth ?? 0) > 0}>
           <span class="meta stack">{t("hud.parked", { n: v()!.depth })}</span>
         </Show>
-        <span
+<Show when={v()?.companion_mode!=="tasks"}>        <span
           class="mono"
           title={t("hud.collapse_tip")}
           style={{ "font-size": "16px", "font-weight": 500, color: TIMER_COLOR[v()?.tone ?? "paused"], "padding-left": "8px", "white-space": "nowrap" }}
         >
           {v()?.timer ?? "25:00"}
-        </span>
+        </span></Show>
       </div>
 
       <Show when={!v()?.compact}>
@@ -122,22 +122,22 @@ export default function Hud() {
         <Show when={v()?.banner}>
           <div class="status wrap">{v()!.banner}</div>
         </Show>
-        <TimeLine progress={v()?.progress ?? 0} tone={v()?.tone ?? "paused"} />
+        <Show when={v()?.companion_mode!=="tasks"}><TimeLine progress={v()?.progress ?? 0} tone={v()?.tone ?? "paused"} /></Show>
       </Show>
       </div>
 
       <Show when={!v()?.compact}>
         <div class="row tight" style={{ "padding-top": "4px" }}>
-          <Btn
+<Show when={v()?.companion_mode!=="tasks"}>          <Btn
             variant="primary"
             icon={v()?.focus_running ? "pause" : "play"}
             label={v()?.focus_running ? t("hud.pause") : t("hud.start")}
             onClick={() => void call("toggle_focus")}
           />
-          <Btn icon="check" tone="done" label={t("hud.done")} disabled={!task()} onClick={() => void call("complete_active")} />
-          <Btn icon="zap" tone="warn" label={t("hud.sela")} title={t("hud.sela_tip")} disabled={!task()} onClick={() => void open("capture", { sela: "1" })} />
+</Show>          <Btn icon="check" tone="done" label={t("hud.done")} disabled={!task()} onClick={() => void call("complete_active")} />
+<Show when={v()?.companion_mode!=="tasks"}>          <Btn icon="zap" tone="warn" label={t("hud.sela")} title={t("hud.sela_tip")} disabled={!task()} onClick={() => void open("capture", { sela: "1" })} />
           <Btn variant="icon" icon="undo" title={t("hud.return_tip")} disabled={!v()?.can_return} onClick={() => void call("return_to_work")} />
-          <span class="spacer" />
+</Show>          <span class="spacer" />
           <Show when={task()}>
             <Btn variant="icon" icon="link" title={t("hud.threads_tip")} count={v()?.links.length ? String(v()!.links.length) : undefined} onClick={() => void threadsClick()} />
             <Btn variant="icon" icon="list-checks" title={t("hud.subtasks_tip")} count={subs().length ? `${doneCount()}/${subs().length}` : undefined} onClick={() => void subtasksClick()} />

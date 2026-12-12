@@ -29,6 +29,7 @@ export type Subtask = { id: number; task_id: number; title: string; is_done: boo
 export type Link = { id: number; task_id: number; thread_id: string; thread_title: string };
 export type TaskCard = Task & { subtasks: Subtask[]; links: Link[] };
 export type HudView = {
+  progress_task: Task|null;
   task: Task | null;
   depth: number;
   subtasks: Subtask[];

@@ -85,6 +85,7 @@ fn main() {
             commands::toggle_focus,
             commands::complete_active,
             commands::complete_task,
+            commands::set_task_progress,
             commands::return_to_work,
             commands::toggle_compact,
             commands::toggle_pet,
@@ -156,7 +157,7 @@ fn main() {
                 (
                     inner.store.get_setting("hud_pos"),
                     inner.store.get_setting("pet_pos"),
-                    inner.store.get_bool_setting("pet_enabled") && inner.pet_available(),
+                    inner.pet_available(),
                     inner.store.get_setting("capture_hotkey"),
                     inner.store.get_bool_setting("autostart"),
                 )

@@ -1,6 +1,6 @@
 import { For,Show,createSignal,onCleanup,onMount } from "solid-js";
 import { call,on,popupMenu,win,type HudView,type QueueView } from "../api";
-import { Btn,Icon } from "../ui";
+import { Btn,Icon,useNavigationShortcuts } from "../ui";
 import { type PetInfo,type Session,type Sheet,loadSheet,drawFrame,frameDuration,animationLabel } from "../companion";
 import { ThreadRows } from "./Activity";
 export default function Pet(){
@@ -8,13 +8,19 @@ export default function Pet(){
  let root:HTMLDivElement|undefined,canvas:HTMLCanvasElement|undefined,frame=0,request=0,disposed=false,lastState="",lastSheet:Sheet|null=null,lastFrameAt=0,movingUntil=0,movingState="idle";
  const [mode,setMode]=createSignal("focus"),[queue,setQueue]=createSignal<QueueView|null>(null),[date,setDate]=createSignal(new Date());
  const refreshQueue=()=>call<QueueView>("queue_view").then(setQueue);
- const settings=()=>call<{settings:Record<string,string>}>("settings_view").then(data=>setMode(data.settings.companion_mode==="tasks"?"tasks":"focus"));
- const changeMode=async(value:string)=>{await call("save_settings",{values:{companion_mode:value}});setMode(value);if(value==="tasks")void refreshQueue();};
+ const [panelWidth,setPanelWidth]=createSignal(340);
+ const settings=()=>call<{settings:Record<string,string>}>("settings_view").then(data=>{setMode(data.settings.companion_mode==="tasks"?"tasks":"focus");setPanelWidth(Math.max(280,Math.min(440,Number(data.settings.companion_width)||340)));});
+
+ const [tasksExpanded,setTasksExpanded]=createSignal(localStorage.getItem("anchor-tasks-expanded")==="1");
+ const toggleTasks=()=>{const show=!tasksExpanded();setTasksExpanded(show);localStorage.setItem("anchor-tasks-expanded",show?"1":"0");if(show)setExpanded(false);};
  const [confirmDelete,setConfirmDelete]=createSignal<number|null>(null);
  const stops:(()=>void)[]=[];
  const open=(kind:string,params:Record<string,string>={})=>call("open_window",{kind,params});
  const taskMenu=async(id:number)=>{await popupMenu([
-  {text:"Start focus",action:()=>{void (async()=>{await call("queue_op",{op:"top",id});await changeMode("focus");await call("toggle_focus");setHud(await call<HudView>("hud_view"));})();}},
+  {text:hud()?.progress_task?.id===id?"Clear in progress":"Mark in progress",action:()=>void call("set_task_progress",{id:hud()?.progress_task?.id===id?null:id}).then(async()=>setHud(await call<HudView>("hud_view")))},
+  {text:"Done",action:()=>void call("complete_task",{id}).then(refreshQueue)},
+  {text:"Edit",action:()=>void open("edit",{task_id:String(id)})},
+
   {text:"Subtasks",action:()=>void open("subtasks",{task_id:String(id)})},
   {text:"Move to Inbox",action:()=>void call("queue_op",{op:"bucket",id,arg:"inbox"}).then(refreshQueue)},
   "-",{text:"Delete task…",action:()=>setConfirmDelete(id)},
@@ -24,13 +30,14 @@ export default function Pet(){
   const ticket=++request;
   try{
    const data=await call<PetInfo&{size?:number}>("pet_init");
-   const next=data.pet?await loadSheet(data.pet,Math.max(48,Math.min(128,data.size??72))):null;
+   const next=data.pet?await loadSheet(data.pet,Math.max(48,Math.min(128,data.size??48))):null;
    if(disposed||ticket!==request){next?.image.close();return;}
    sheet()?.image.close();setInfo(data);setSheet(next);setError("");frame=0;
   }catch(e){if(!disposed&&ticket===request){sheet()?.image.close();setSheet(null);setError(String(e));}}
  };
  const subscribe=async<T,>(event:string,handler:(value:T)=>void)=>{const stop=await on<T>(event,handler);if(disposed)stop();else stops.push(stop);};
- const keydown=(event:KeyboardEvent)=>{if(event.key==="Escape")setExpanded(false);};
+ useNavigationShortcuts({capture:()=>void open("capture"),tasks:()=>{if(mode()==="tasks")toggleTasks();else void open("queue",{tab:"today"});},activity:()=>{setExpanded(!expanded());if(expanded())setTasksExpanded(false);},settings:()=>void open("queue",{tab:"settings"})});
+ const keydown=(event:KeyboardEvent)=>{if(event.key==="Escape"){setExpanded(false);setTasksExpanded(false);localStorage.setItem("anchor-tasks-expanded","0");}};
  onCleanup(()=>{disposed=true;request++;stops.forEach(stop=>stop());sheet()?.image.close();window.removeEventListener("keydown",keydown);});
  onMount(async()=>{
   window.addEventListener("keydown",keydown);
@@ -63,20 +70,21 @@ export default function Pet(){
  const menu=async(event:MouseEvent)=>{event.preventDefault();await popupMenu([
   {text:"Add task",action:()=>void open("capture")},
   {text:"Calendar",action:()=>void open("calendar")},
+  {text:"Settings",action:()=>void open("queue",{tab:"settings"})},
   {text:"Choose pet…",action:()=>void open("pets")},
   {text:"Activity",action:()=>void open("activity")},
-  {text:"Tasks",action:()=>void open("queue")},
-  "-",{text:"Interrupt task",action:()=>void open("capture",{sela:"1"})},
-  {text:"Back to work",action:()=>void call("return_to_work")},
-  "-",...[56,72,96].map((size,index)=>({text:["Small","Medium","Large"][index],action:()=>void call("save_settings",{values:{pet_size:String(size)}}).then(load)})),
+  {text:"Tasks",action:()=>void open("queue",{tab:"today"})},
+  ...(mode()==="focus"?["-" as const,{text:"Interrupt task",action:()=>void open("capture",{sela:"1"})},{text:"Back to work",action:()=>void call("return_to_work")}]:[]),
+  "-",...[48,64,80].map((size,index)=>({text:["Small","Medium","Large"][index],action:()=>void call("save_settings",{values:{pet_size:String(size)}}).then(load)})),
   "-",{text:"Hide companion",action:()=>void call("pet_hide")},
  ]);};
- return <div ref={root} class="pet-companion" onContextMenu={event=>void menu(event)}>
+ return <div ref={root} class="pet-companion" style={{width:`${panelWidth()}px`}} onContextMenu={event=>void menu(event)}>
   <Show when={sheet()}>{current=><canvas ref={canvas} width={current().width} height={current().height} class="companion-sprite" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}} title={`${info()?.pet?.name??"Pet"} · ${animationLabel(hud()?.pet_animation??"idle")} · drag to move`} onClick={event=>{if(!dragged)void menu(event);}}/>}</Show>
-  <div class="panel companion-controls"><div class="companion-drag" title="Drag the pet or this header to move"><span class="drag-grip" role="img" aria-label="Drag to move" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}}>⠿</span><select aria-label="Companion mode" value={mode()} onChange={event=>void changeMode(event.currentTarget.value)}><option value="focus">Focus timer</option><option value="tasks">Task list</option></select><span class="spacer"/><time>{date().toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"short"})}</time><Btn icon="more" variant="icon" title="More options" onClick={event=>void menu(event)}/></div>
+  <Show when={mode()==="tasks"&&hud()?.progress_task}><div class="panel companion-progress"><span class="progress-label">● In progress</span><span class="ellipsis grow" title={hud()!.progress_task!.title}>{hud()!.progress_task!.title}</span><Btn icon="check" variant="icon" title="Complete in-progress task" onClick={()=>void call("complete_task",{id:hud()!.progress_task!.id}).then(refreshQueue)}/></div></Show>
+  <div class="panel companion-controls"><div class="companion-drag" title="Drag the pet or this header to move"><span class="drag-grip" role="img" aria-label="Drag to move" onPointerDown={down} onPointerMove={move} onPointerUp={()=>{press=null;}}>⠿</span><span class="companion-name">Anchor</span><span class="spacer"/><time>{date().toLocaleDateString("en-GB",{weekday:"short",day:"2-digit",month:"short"})}</time><Btn icon="more" variant="icon" title="More options" onClick={event=>void menu(event)}/></div>
    <Show when={mode()==="focus"&&hud()?.task}><div class="thread-title ellipsis" title={hud()!.task!.title}>#1 {hud()!.task!.title}</div><Show when={hud()!.task!.next_step}><div class="faint ellipsis">{hud()!.task!.next_step}</div></Show><div class="row"><Btn icon={hud()?.focus_running?"pause":"play"} variant="primary" label={hud()?.focus_running?"Pause":"Start"} onClick={()=>void call("toggle_focus")}/><Btn icon="check" label="Done" title="Mark task done" onClick={()=>void call("complete_active")}/><span class="spacer"/><span class="mono faint">{hud()!.timer}</span></div></Show>
-   <div class="row tight"><Btn icon="plus" label="Add task" onClick={()=>void open("capture")}/><Btn icon="list" label="Tasks" title="Open your task list" onClick={()=>void open("queue")}/><button type="button" class="btn ghost with-count" title="Agent activity" aria-label="Activity" aria-expanded={expanded()} aria-controls="activity-tray" onClick={()=>setExpanded(!expanded())}><Icon name="bell"/><span>Activity</span><Show when={active()}><span class="count">{active()}</span></Show></button></div>
-   <Show when={mode()==="tasks"}><div class="companion-tasks"><div class="field-label">Today · {queue()?.today.length??0}</div><Show when={queue()?.today.length} fallback={<div class="field-help">No tasks yet. Use Add task to get started.</div>}><For each={queue()?.today.slice(0,3)}>{task=><div class="compact-task"><div class="ellipsis" title={task.title}>{task.title}</div><Show when={confirmDelete()!==task.id} fallback={<div class="row"><span class="faint grow">Delete this task?</span><Btn label="Cancel" variant="ghost" onClick={()=>setConfirmDelete(null)}/><Btn label="Delete" tone="danger" onClick={()=>void call("queue_op",{op:"delete",id:task.id}).then(()=>{setConfirmDelete(null);void refreshQueue();})}/></div>}><div class="row"><Btn icon="check" label="Done" title="Mark task done" onClick={()=>void call("complete_task",{id:task.id}).then(refreshQueue)}/><Btn icon="pencil" label="Edit" variant="ghost" onClick={()=>void open("edit",{task_id:String(task.id)})}/><span class="spacer"/><Btn icon="more" variant="icon" title="More task actions" onClick={()=>void taskMenu(task.id)}/></div></Show></div>}</For></Show></div></Show>
+   <div class="row tight"><Btn icon="plus" label="Add task" title="Add task · Ctrl+N" onClick={()=>void open("capture")}/><Btn icon="list" label={`Tasks ${queue()?.today.length??0}`} title={mode()==="tasks"?(tasksExpanded()?"Hide task list":"Show task list"):"Open task manager"} expanded={mode()==="tasks"?tasksExpanded():undefined} controls="task-tray" onClick={()=>{if(mode()==="tasks")toggleTasks();else void open("queue",{tab:"today"});}}/><button type="button" class="btn ghost with-count" title="Agent activity · Ctrl+2" aria-label="Activity" aria-expanded={expanded()} aria-controls="activity-tray" onClick={()=>{const show=!expanded();setExpanded(show);if(show){setTasksExpanded(false);localStorage.setItem("anchor-tasks-expanded","0");}}}><Icon name="bell"/><span>Activity</span><Show when={active()}><span class="count">{active()}</span></Show></button></div>
+   <Show when={mode()==="tasks"&&tasksExpanded()}><div id="task-tray" class="companion-tasks"><div class="field-label">Today · {queue()?.today.length??0}</div><Show when={queue()?.today.length} fallback={<div class="field-help">No tasks yet. Use Add task to get started.</div>}><For each={queue()?.today.slice(0,3)}>{task=><div class="compact-task" onContextMenu={event=>{event.preventDefault();event.stopPropagation();void taskMenu(task.id);}}><div class="ellipsis grow" title={task.title}>{task.title}</div><Show when={confirmDelete()!==task.id} fallback={<div class="row"><span class="faint grow">Delete this task?</span><Btn label="Cancel" variant="ghost" onClick={()=>setConfirmDelete(null)}/><Btn label="Delete" tone="danger" onClick={()=>void call("queue_op",{op:"delete",id:task.id}).then(()=>{setConfirmDelete(null);void refreshQueue();})}/></div>}><div class="row task-row-actions"><Btn icon="check" label="Done" title="Mark task done" onClick={()=>void call("complete_task",{id:task.id}).then(refreshQueue)}/><Btn icon="pencil" title="Edit task" variant="icon" onClick={()=>void open("edit",{task_id:String(task.id)})}/><Btn icon="more" variant="icon" title="More task actions" onClick={()=>void taskMenu(task.id)}/></div></Show></div>}</For></Show><div class="row tray-footer"><Btn label="All tasks" variant="ghost" onClick={()=>void open("queue",{tab:"today"})}/><span class="spacer"/><Btn icon="chevron-up" variant="icon" title="Hide task list" onClick={toggleTasks}/></div></div></Show>
   </div>
   <Show when={expanded()}><section id="activity-tray" class="panel companion-tray" aria-label="Agent activity"><div class="tray-heading">Agent activity</div><ThreadRows sessions={sessions().slice(0,5)}/><div class="row tray-footer"><Btn label="All activity" variant="ghost" onClick={()=>{setExpanded(false);void open("activity");}}/><span class="spacer"/><Btn icon="chevron-up" variant="icon" title="Collapse activity" onClick={()=>setExpanded(false)}/></div></section></Show>
   <Show when={error()}><div class="panel companion-error" role="alert">Unable to load the selected pet. <button type="button" class="btn link" onClick={()=>void open("pets")}>Choose another</button></div></Show>

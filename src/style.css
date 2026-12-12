@@ -1,9 +1,9 @@
 /* Native counterpart of upstream's graphite theme: one accent for active work. */
 window, dialog, .fa-surface {
-    background-color: #141415;
-    color: #ededed;
+    background-color: #13161b;
+    color: #e8ecf1;
     font-family: "Inter", "Cantarell", "Segoe UI", sans-serif;
-    font-size: 12px;
+    font-size: 13px;
 }
 button {
     border-radius: 0;
@@ -15,18 +15,18 @@ button {
     font-size: 12px;
 }
 .hud-shell {
-    background-color: #19191b;
-    border: 1px solid #333336;
+    background-color: #171c23;
+    border: 1px solid #2a313d;
     border-radius: 0;
     padding: 10px 12px;
 }
-.hud-title { font-size: 12px; font-weight: 500; color: #ededed; }
-.hud-step { font-size: 11px; color: #a1a1a6; }
+.hud-title { font-size: 13px; font-weight: 500; color: #e8ecf1; }
+.hud-step { font-size: 11px; color: #94a3b8; }
 .hud-timer {
     font-family: "JetBrains Mono", "Ubuntu Mono", monospace;
     font-size: 12px;
     font-weight: 500;
-    color: #a1a1a6;
+    color: #94a3b8;
     padding-left: 8px;
 }
 .hud-status-banner { font-size: 11px; color: #e9a23b; }
@@ -34,7 +34,7 @@ button {
 .section-title { font-size: 13px; font-weight: 500; }
 .badge-support, .badge-major, .badge-due {
     background-color: transparent;
-    color: #85858b;
+    color: #8290a3;
     font-size: 10px;
     font-weight: 400;
     padding: 0 4px;
@@ -44,93 +44,95 @@ button.fa-btn, button.fa-btn-primary, button.fa-btn-done, button.fa-btn-ghost {
     border-radius: 0;
     padding: 5px 8px;
     font-weight: 400;
-    background-color: #232325;
-    border: 1px solid #333336;
-    color: #ededed;
+    background-color: #1e242e;
+    border: 1px solid #2a313d;
+    color: #e8ecf1;
 }
-button.fa-btn-primary { background-color: #ededed; border-color: #ededed; color: #141415; }
-button.fa-btn-ghost, button.fa-btn-done { background-color: transparent; border-color: transparent; color: #a1a1a6; }
-button.fa-btn:hover, button.fa-btn-ghost:hover, button.fa-btn-done:hover { background-color: #2a2a2d; color: #ededed; }
-button.fa-btn-primary:hover { background-color: #ffffff; }
-button:disabled { color: #85858b; background-color: transparent; border-color: transparent; }
+button.fa-btn-primary { background-color: #0284c7; border-color: #0ea5e9; color: #ffffff; }
+button.fa-btn-ghost, button.fa-btn-done { background-color: transparent; border-color: transparent; color: #94a3b8; }
+button.fa-btn:hover, button.fa-btn-ghost:hover, button.fa-btn-done:hover { background-color: #28303e; color: #e8ecf1; }
+button.fa-btn-primary:hover { background-color: #0369a1; }
+button:disabled { color: #8290a3; background-color: transparent; border-color: transparent; }
 .card-row {
-    background-color: #19191b;
-    border: 1px solid #262628;
+    background-color: #171c23;
+    border: 1px solid #242b36;
     border-radius: 0;
     padding: 10px 12px;
 }
 .card-row.active-row { border-color: #414b54; }
 .card-row.waiting-row { background-color: #171719; }
-.waiting-divider { font-size: 11px; color: #85858b; padding: 10px 0 2px; }
+.waiting-divider { font-size: 11px; color: #8290a3; padding: 10px 0 2px; }
 .pet-transparent { background-color: transparent; }
 .pet-stack-card {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid #262628;
+    border-bottom: 1px solid #242b36;
     border-radius: 0;
     padding: 8px 10px;
 }
-.pet-stack-title { font-size: 11px; font-weight: 500; color: #ededed; }
-.pet-stack-sub { font-size: 10px; color: #85858b; }
+.pet-stack-title { font-size: 11px; font-weight: 500; color: #e8ecf1; }
+.pet-stack-sub { font-size: 10px; color: #8290a3; }
 .pet-stack-card.error { border-color: #694144; }
 button.pet-card-open { background: transparent; border: none; padding: 0; }
-button.pet-card-open:hover .pet-stack-card { background-color: #232325; }
+button.pet-card-open:hover .pet-stack-card { background-color: #1e242e; }
 notebook { border: none; }
-notebook > header { background-color: #141415; border-bottom: 1px solid #262628; padding: 0 10px; }
+notebook > header { background-color: #13161b; border-bottom: 1px solid #242b36; padding: 0 10px; }
 notebook > header tabs { border: none; }
-notebook > header tabs tab { min-height: 0; padding: 10px 9px; border: none; color: #85858b; box-shadow: none; }
-notebook > header tabs tab:checked { color: #ededed; box-shadow: inset 0 -1px #85858b; }
+notebook > header tabs tab { min-height: 0; padding: 10px 9px; border: none; color: #8290a3; box-shadow: none; }
+notebook > header tabs tab:checked { color: #e8ecf1; box-shadow: inset 0 -1px #8290a3; }
 notebook > stack { border: none; }
 entry, textview, textview text, combobox button {
-    background-color: #232325;
-    color: #ededed;
-    border-color: #333336;
+    background-color: #1e242e;
+    color: #e8ecf1;
+    border-color: #2a313d;
     box-shadow: none;
 }
 entry { min-height: 24px; padding: 3px 8px; border-radius: 0; }
-menu { background-color: #232325; border: 1px solid #333336; padding: 4px; }
-menuitem { padding: 6px 12px; }
-menuitem:hover { background-color: #333336; }
-.thread-list { background-color: #19191b; border: 1px solid #333336; border-radius: 0; }
+menu { border-radius: 0; background-color: #1e242e; border: 1px solid #2a313d; padding: 4px; }
+menuitem { border-radius: 0; padding: 6px 12px; }
+menuitem:hover { background-color: #2a313d; }
+.thread-list { background-color: #171c23; border: 1px solid #2a313d; border-radius: 0; }
 .status-running { color: #38bdf8; font-size: 8px; padding-top: 3px; }
 .status-waiting { color: #e9a23b; font-size: 8px; padding-top: 3px; }
 .status-error { color: #e5484d; font-size: 8px; padding-top: 3px; }
-.status-idle { color: #85858b; font-size: 8px; padding-top: 3px; }
-.hud-shell button { font-size: 11px; padding: 4px 6px; }
+.status-idle { color: #8290a3; font-size: 8px; padding-top: 3px; }
+.hud-shell button { font-size: 12px; padding: 4px 6px; }
 .pet-picker flowboxchild { padding: 0; border: 1px solid transparent; border-radius: 0; background: transparent; }
-.pet-picker flowboxchild:hover { background-color: #19191b; border-color: #333336; }
-.pet-picker flowboxchild:selected { background-color: #232325; border-color: #85858b; }
-.pet-picker flowboxchild:focus { outline-color: #ededed; }
+.pet-picker flowboxchild:hover { background-color: #171c23; border-color: #2a313d; }
+.pet-picker flowboxchild:selected { background-color: #1e242e; border-color: #8290a3; }
+.pet-picker flowboxchild:focus { outline-color: #e8ecf1; }
 
-dialog .dialog-vbox, dialog .dialog-action-area, flowbox { background-color: #141415; color: #ededed; }
+dialog .dialog-vbox, dialog .dialog-action-area, flowbox { background-color: #13161b; color: #e8ecf1; }
 
 notebook, notebook > header, notebook > stack, notebook > header tabs, notebook > header tabs tab { border-radius: 0; }
 notebook > header tabs tab { background: transparent; }
-.focus-overlay { background-color: #19191b; border: 1px solid #e9a23b; }
-calendar { border-radius: 0; background-color: #141415; color: #ededed; padding: 10px; }
-calendar:selected { background-color: #333336; color: #ededed; }
+.focus-overlay { background-color: #171c23; border: 1px solid #e9a23b; }
+calendar { border-radius: 0; background-color: #13161b; color: #e8ecf1; padding: 10px; }
+calendar:selected { background-color: #2a313d; color: #e8ecf1; }
 
 /* Clear form hierarchy, with colour reserved for focus and errors. */
 .field-label { font-size: 12px; font-weight: 500; color: #dedee2; }
-.field-hint { font-size: 11px; color: #a1a1a6; }
+.field-hint { font-size: 11px; color: #94a3b8; }
 .form-error { font-size: 12px; color: #f08a91; padding: 8px; background-color: #302124; }
-entry { border: 1px solid #3c3c41; padding: 6px 9px; min-height: 22px; caret-color: #ededed; }
-entry:focus { border-color: #8aabbc; box-shadow: inset 0 0 0 1px #8aabbc; }
+entry { border: 1px solid #3c3c41; padding: 6px 9px; min-height: 22px; caret-color: #e8ecf1; }
+entry:focus { border-color: #7dd3fc; box-shadow: inset 0 0 0 1px #7dd3fc; }
 entry:drop(active), entry.invalid { border-color: #f08a91; }
 entry selection { background-color: #426078; color: #ffffff; }
 entry placeholder { color: #929299; }
 .task-editor entry { font-size: 12px; }
 #task-title-input { font-size: 14px; padding: 9px 10px; }
 .task-editor combobox button { padding: 7px 9px; border: 1px solid #3c3c41; }
-.task-editor expander > title { color: #b6b6bd; padding: 8px 0; border-top: 1px solid #333336; }
-.task-editor .dialog-action-area { padding-top: 12px; border-top: 1px solid #333336; }
+.task-editor expander > title { color: #b6b6bd; padding: 8px 0; border-top: 1px solid #2a313d; }
+.task-editor .dialog-action-area { padding-top: 12px; border-top: 1px solid #2a313d; }
 .task-editor textview { border: 1px solid #3c3c41; }
-button:focus { outline-color: #8aabbc; outline-width: 1px; outline-offset: 2px; }
+button:focus { outline-color: #7dd3fc; outline-width: 1px; outline-offset: 2px; }
 
-.drag-grip { color: #85858b; font-size: 15px; padding-right: 2px; }
+.drag-grip { color: #8290a3; font-size: 15px; padding-right: 2px; }
 
-.mode-picker button { padding: 2px 4px; background: transparent; border-color: transparent; font-size: 11px; color: #c9c9cf; }
-.compact-task { padding: 6px 0; border-top: 1px solid #333336; }
+.compact-task { padding: 6px 0; border-top: 1px solid #2a313d; }
 button { transition: background-color 100ms ease-out, border-color 100ms ease-out, color 100ms ease-out; }
 button:active { background-color: #39393e; }
 button.fa-btn-primary:active { background-color: #c9c9cf; }
+
+.progress-marker { padding: 5px 10px; border: 1px solid #2a313d; background-color: #13161b; }
+.progress-label { font-size: 10px; color: #7dd3fc; }

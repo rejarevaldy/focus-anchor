@@ -1,99 +1,118 @@
-# Focus Anchor
+# Focus Anchor / achor
 
-Lightweight Linux desktop focus & task companion (**Python 3 + GTK 3 + SQLite + X11**) built for developers juggling major multi-session work and frequent small support tasks.
+Lightweight Linux task companion, written in Rust with GTK 3 and SQLite. Keeps the
+original Focus Anchor HUD and task workflow, with an optional imported pet and
+BB, Codex, and Claude activity cards.
 
-## Features
+## Task management
 
-- **Always-on-Top Mini HUD (1 Screen = 1 Task)** — displays active task `#1`, optional next-step / first open subtask, 25-minute timebox, and 1-click actions (`Start/Pause`, `Done`, `Sela`, `Return to Work`, `Subtasks`, `Linked BB Threads`, `Queue`, `Quick Capture`).
-- **Strict Daily Queue + Visual WIP Limit** — `#1..#N` active context slots (default `3`, configurable in Settings) separated from waiting today tasks, plus an `Inbox` tab.
-- **Sela (Context Stack)** — park the current task when an urgent support request interrupts; completing the interruption automatically restores the previous task and its work window.
-- **Descriptions, Subtasks & Done Notes** — optional multi-line descriptions, per-task subtask checklists, and optional post-completion notes (**Problem / Solution / Action**) editable anytime in the `Selesai` tab.
-- **Weekly Markdown Export** — review completed tasks by week/day/all, copy as Markdown, export `.md`, or run `focus-anchor --week`.
-- **X11 Detour Guard & Auto-Return** — remembers your last work window; gives a configurable grace period for chat apps (default 2m) and a fast nudge for entertainment sites (default 20s). *(Requires X11 / Ubuntu on Xorg for window inspection & always-on-top.)*
-- **Desktop Companion Pet + Optional BB Integration** — loads local Codex v1/v2 spritesheets from `~/.codex/pets/` and pairs with the optional `bb-plugin-focus-anchor/` bridge plugin to show live BB thread cards underneath the pet and jump straight to threads on click.
+- Always-on-top task HUD, next step, Start/Pause timer, and quick capture.
+- Today, Inbox, and completed tasks; focus, reorder, edit, and move tasks.
+- Sela interruptions restore the previous task when the interruption is done.
+- Descriptions, subtasks, completion notes, and Markdown exports (today/week/all).
+- Link BB threads to tasks and open them using the local `bb` CLI.
+- Configurable WIP limit and X11 detour guard with Return to Work.
 
-## Requirements
+The existing SQLite database stays at `~/.local/share/focus-anchor/data.db`.
+Legacy schemas are backed up beside the database before adding missing columns.
+No Python interpreter or Python modules are used by the application.
 
-- Linux desktop (**X11 / Xorg** recommended for Always-on-Top and window watcher)
-- Python 3.10+, GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`), `xprop`
+## Install a release
 
-## Quick Install
+Linux x86_64 with GTK 3 is supported. On Debian/Ubuntu, install the runtime with
+`sudo apt install libgtk-3-0`. X11 is recommended; XWayland can display the windows,
+but inspecting and activating native Wayland windows is compositor dependent.
 
-```bash
-git clone https://github.com/siluthfi/focus-anchor.git
-cd focus-anchor
+Download `install-release.sh` from a published GitHub release, then run:
+
+```sh
+bash install-release.sh
+```
+
+The downloader verifies SHA256SUMS and retains downloaded release directories.
+Rust is not required. Set `FOCUS_ANCHOR_VERSION=vX.Y.Z` to select a version or
+`FOCUS_ANCHOR_REPO=owner/focus-anchor` to use a fork. Release assets become available
+when a maintainer publishes a `v*` tag with the workflow enabled.
+
+Both `focus-anchor` and `achor` start the same native application.
+
+```sh
+focus-anchor                 # HUD and companion controls
+focus-anchor --queue         # Today / Inbox / Done / Agents / Settings
+focus-anchor --capture       # Quick capture
+focus-anchor --sela          # Urgent interruption
+focus-anchor --pets          # Import or select a pet
+focus-anchor --agents        # Agent sessions
+focus-anchor --no-pet        # Task manager only
+focus-anchor --status        # Current task
+focus-anchor --week          # Completed tasks this week
+focus-anchor --export today  # Markdown: today, week, or all
+```
+
+## Pets
+
+There is no built-in pet and no automatic pet selection. Choose a local package
+in Settings, or import a folder, `pet.json`, or ZIP. Import copies the manifest
+and spritesheet into the local library, so the source folder can be moved later.
+
+Supported packages use the Codex-compatible `pet.json` format:
+`displayName` (or `name`), `spritesheetPath`, and `spriteVersionNumber` 1 or 2.
+Spritesheets have 8 columns and 9 rows (v1) or 11 rows (v2). Codex packages and
+Claude pet tools using this format are supported; other Claude sprite formats
+need conversion to this manifest/grid first.
+
+The chooser discovers packages in `~/.codex/pets`, `~/.claude-pet/pets`,
+`~/.codepet/pets`, and `~/.claude/pets`, plus the imported library.
+`CODEX_HOME` and `CLAUDE_PET_HOME` override the corresponding directories.
+Transparent frames are skipped, decoded frames are cached, and unchanged cards
+are retained to avoid blank-frame and refresh flicker.
+
+```sh
+achor --list-pets
+achor --import-pet /path/to/pet.zip
+```
+
+## Agent activity
+
+The companion shows the active task and running session cards below the pet.
+The Agents tab also lists recent sessions and their latest public action.
+
+- **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its
+  `hostName` and `statePath` settings to write the desktop cache (default
+  `~/.cache/focus-anchor-bb.json`). `FOCUS_ANCHOR_BB_STATE` overrides the reader.
+  The optional bridge uses TypeScript because it runs in BB's plugin SDK.
+- **Codex:** reads bounded tails of recent local session logs. Only public
+  lifecycle events and summaries are shown. Sessions with stale activity are
+  marked unknown instead of assumed to be running.
+- **Claude:** use Settings → Claude hooks, or run
+  `focus-anchor --setup-claude-hooks`. This explicitly adds status hooks while
+  preserving existing Claude settings and saves a backup first. Compatible
+  `~/.claude-pet/events.jsonl` logs are also read. Hooks record only bounded public
+  event fields, not tool inputs or responses.
+
+BB thread opening requires a working local `bb` CLI connected to the relevant
+project/server. A stale or temporarily incomplete bridge snapshot is retained
+with an unknown status after its heartbeat expires.
+
+## Build and check
+
+Requires Rust 1.88+, a C compiler, pkg-config, and GTK 3 development libraries.
+SQLite is bundled into the binary.
+
+```sh
+sudo apt install build-essential pkg-config libgtk-3-dev xvfb
+cargo build --locked --release -j 1
 ./install.sh
+cargo fmt --check
+cargo test --locked -j 1
+cargo clippy --locked --all-targets -- -D warnings
+node tests/test_bridge_summary.mjs
+xvfb-run -a target/release/focus-anchor --self-test-ui /tmp/focus-anchor-ui
+scripts/package-release.sh
+bash tests/release.sh
 ```
 
-Run:
-
-```bash
-focus-anchor            # Launch Mini HUD + Companion Pet
-focus-anchor --capture  # Instant quick-capture popup
-focus-anchor --sela     # Urgent interruption popup
-focus-anchor --queue    # Open Queue / Inbox / Selesai / Settings
-focus-anchor --week     # Print this week's completed tasks in Markdown
-focus-anchor --status   # Print current #1 task
-```
-
-Optional GNOME global shortcut (`Super+Shift+T`):
-
-```bash
-./scripts/setup-shortcut.sh
-```
-
-## Optional: BB Thread Bridge (`bb-plugin-focus-anchor`)
-
-1. Install `./bb-plugin-focus-anchor` on your BB server (`bb plugin install <path>`), setting `FOCUS_ANCHOR_HOST_NAME` and `FOCUS_ANCHOR_STATE_PATH` if the server is remote.
-2. To enable 1-click jumping directly to a thread, save your plugin token (`bb plugin token focus-anchor`) into `~/.config/focus-anchor/bb-open.json` (`chmod 600`):
-
-```json
-{
-  "token": "<your-plugin-token>",
-  "sshHost": "<optional-ssh-alias-if-remote>"
-}
-```
-
-## Install from a release
-
-Linux x86_64 releases include a prebuilt optional pet; Rust is only needed when
-building from source. Install the GTK/Python requirements above, then download
-`install-release.sh` from the release assets and run:
-
-```bash
-bash install-release.sh --with-rust-pet
-```
-
-Omit `--with-rust-pet` for the existing Python app only. The downloader checks
-`SHA256SUMS`, installs into a separate release directory, and keeps older versions
-for rollback. Set `FOCUS_ANCHOR_VERSION=vX.Y.Z` to choose a release. Nothing is
-published until a maintainer pushes a version tag after merging this workflow.
-
-## Optional Rust pet
-
-`achor` is a small, always-on-top Rust companion that reuses the existing BB bridge
-and task manager. It supports a built-in pet, custom images, and optional Codex
-sprites. The default Python app and installer are unchanged. See
-[`rust-pet/README.md`](rust-pet/README.md) for installation. Start Focus Anchor with
-`--no-pet` when using the external companion to avoid showing two pets.
-
-The bridge target can also be configured in BB plugin settings (`hostName` and
-`statePath`); existing environment variables remain the defaults. Completion
-events publish an optional short `lastAction` summary for pet cards.
-
-## Tests
-
-```bash
-python3 -m unittest discover -s tests -v
-```
-
-## Release workflow
-
-PRs run Python/BB/Rust checks and build a downloadable Linux x86_64 artifact.
-Pushing a `v*` tag runs the same checks, then publishes the package, checksums,
-and installer as GitHub release assets. Publishing is restricted to tag pushes;
-PR checks have read-only permissions. Builds target Ubuntu 22.04 (glibc 2.35+).
-
-## License
-
-MIT
+The UI check uses an isolated database/configuration and generated test sprites;
+it does not select a pet or modify tasks in your normal profile. It saves a JSON
+report and screenshots. The CI runs the checks, builds a Linux x86_64 bundle,
+and publishes checksummed assets only on `v*` tags.

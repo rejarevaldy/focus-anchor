@@ -45,11 +45,13 @@ export default function focusAnchorBridge(bb: any) {
   let recentThreads: PublishedThread[] = [];
   let cachedHostId: string | null = null;
   let writeChain = Promise.resolve();
+  let seeding = true;
+  const initialEvents = new Set<string>();
 
   async function refreshRecentThreads() {
     try {
       const list = (await bb.sdk.threads.list?.({ limit: 100 })) ?? [];
-      recentThreads = list
+      const loaded = list
         .filter((t: any) => t?.id && !t?.archivedAt)
         .map((t: any) => {
           const st =
@@ -62,6 +64,8 @@ export default function focusAnchorBridge(bb: any) {
         })
         .sort((a: PublishedThread, b: PublishedThread) => b.updatedAt - a.updatedAt)
         .slice(0, 100);
+      const seen = new Set(recentThreads.map((thread) => thread.id));
+      recentThreads = [...recentThreads, ...loaded.filter((thread: PublishedThread) => !seen.has(thread.id) && !initialEvents.has(thread.id))].slice(0, 100);
     } catch (err) {
       bb.log?.warn?.(`focus-anchor-bridge recentThreads refresh failed: ${String(err)}`);
     }
@@ -141,6 +145,7 @@ export default function focusAnchorBridge(bb: any) {
 
   bb.events.on("thread.active", ({ thread }: { thread: ThreadDTO }) => {
     if (!thread?.id) return;
+    if (seeding) initialEvents.add(thread.id);
     const pub = toPublished(thread, "active");
     activeMap.set(thread.id, pub);
     removeRecent(recentFinished, thread.id);
@@ -151,6 +156,7 @@ export default function focusAnchorBridge(bb: any) {
 
   bb.events.on("thread.idle", ({ thread, lastAssistantText }: { thread: ThreadDTO; lastAssistantText?: string | null }) => {
     if (!thread?.id) return;
+    if (seeding) initialEvents.add(thread.id);
     const wasActive = activeMap.delete(thread.id);
     const pub = toPublished(thread, "idle", lastAssistantText);
     if (wasActive || thread.title) {
@@ -162,6 +168,7 @@ export default function focusAnchorBridge(bb: any) {
 
   bb.events.on("thread.failed", ({ thread }: { thread: ThreadDTO }) => {
     if (!thread?.id) return;
+    if (seeding) initialEvents.add(thread.id);
     activeMap.delete(thread.id);
     const pub = toPublished(thread, "error");
     pushRecent(recentErrored, pub);
@@ -171,7 +178,9 @@ export default function focusAnchorBridge(bb: any) {
 
   bb.events.on("thread.archived", ({ thread }: { thread: ThreadDTO }) => {
     if (!thread?.id) return;
+    if (seeding) initialEvents.add(thread.id);
     activeMap.delete(thread.id);
+    recentThreads = recentThreads.filter((item) => item.id !== thread.id);
     removeRecent(recentFinished, thread.id);
     removeRecent(recentErrored, thread.id);
     flush();
@@ -179,7 +188,9 @@ export default function focusAnchorBridge(bb: any) {
 
   bb.events.on("thread.deleted", ({ thread }: { thread: ThreadDTO }) => {
     if (!thread?.id) return;
+    if (seeding) initialEvents.add(thread.id);
     activeMap.delete(thread.id);
+    recentThreads = recentThreads.filter((item) => item.id !== thread.id);
     removeRecent(recentFinished, thread.id);
     removeRecent(recentErrored, thread.id);
     flush();
@@ -248,7 +259,7 @@ export default function focusAnchorBridge(bb: any) {
       const running = (await bb.sdk.threads.listRunning?.()) ?? [];
       for (const entry of running) {
         const tid = entry?.id ?? entry?.threadId;
-        if (!tid || activeMap.has(tid)) continue;
+        if (!tid || activeMap.has(tid) || initialEvents.has(tid)) continue;
         let full: ThreadDTO = entry;
         if (!entry?.title) {
           try {
@@ -257,14 +268,32 @@ export default function focusAnchorBridge(bb: any) {
             full = entry;
           }
         }
-        activeMap.set(tid, toPublished({ ...full, id: tid }, "active"));
+        if (!initialEvents.has(tid)) activeMap.set(tid, toPublished({ ...full, id: tid }, "active"));
       }
       await refreshRecentThreads();
       flush();
     } catch (err) {
       bb.log?.warn?.(`focus-anchor-bridge initial seed failed: ${String(err)}`);
+    } finally {
+      seeding = false;
+      initialEvents.clear();
     }
   })();
+
+  // Refresh freshness without polling threads; lifecycle events own the actual state.
+  bb.background?.service?.("heartbeat", {
+    async start(signal: AbortSignal) {
+      while (!signal.aborted) {
+        flush();
+        await new Promise<void>((resolve) => {
+          const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+          const timer = setTimeout(finish, 30_000);
+          signal.addEventListener("abort", finish, { once: true });
+          if (signal.aborted) finish();
+        });
+      }
+    },
+  });
 
   return {
     dispose() {},

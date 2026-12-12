@@ -1,0 +1,156 @@
+// In-browser stand-in for the Rust backend, used by `vite dev` previews and screenshots only.
+// Loaded lazily, so it never ships in the desktop bundle's startup path.
+
+import strings from "./mock-strings.json";
+import type { HudView, Task, TaskCard } from "./api";
+
+const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
+const lang = (params.get("lang") ?? "en") as "en" | "id";
+const state = params.get("state") ?? "running";
+
+const now = new Date();
+const iso = (d: Date) => d.toISOString().slice(0, 19);
+const ago = (min: number) => iso(new Date(now.getTime() - min * 60000));
+
+function task(id: number, title: string, extra: Partial<Task> = {}): Task {
+  return {
+    id, title, description: "", kind: "support", next_step: "", bucket: "today", position: id * 10, due_time: "",
+    last_work_window_id: 1, last_work_window_title: "", created_at: ago(600), completed_at: null,
+    done_problem: "", done_solution: "", done_action: "", ...extra,
+  };
+}
+const card = (t: Task, extra: Partial<TaskCard> = {}): TaskCard => ({ ...t, subtasks: [], links: [], ...extra });
+
+const ID = lang === "id";
+const today: TaskCard[] = [
+  card(
+    task(1, ID ? "Upgrade jurnal OJS ke 3.4" : "Upgrade the OJS journal to 3.4", {
+      kind: "major",
+      next_step: ID ? "Cek log error migrasi tabel submission_files" : "Check the migration error log for submission_files",
+      description: ID ? "Staging dulu, lalu produksi malam ini." : "Staging first, then production tonight.",
+    }),
+    {
+      subtasks: [
+        { id: 1, task_id: 1, title: ID ? "Backup database" : "Back up the database", is_done: true },
+        { id: 2, task_id: 1, title: ID ? "Jalankan upgrade.php di staging" : "Run upgrade.php on staging", is_done: false },
+      ],
+      links: [{ id: 1, task_id: 1, thread_id: "thr_abc123", thread_title: "OJS 3.4 upgrade" }],
+    },
+  ),
+  card(task(2, ID ? "Balas tiket SSL klien" : "Reply to the client's SSL ticket", { due_time: "14:00" })),
+  card(task(3, ID ? "Review PR plugin pembayaran" : "Review the payment plugin PR", { kind: "major" })),
+  card(task(4, ID ? "Rapikan catatan rapat" : "Tidy up the meeting notes")),
+];
+const inbox: TaskCard[] = [card(task(5, ID ? "Ide: ekspor laporan bulanan" : "Idea: monthly report export", { bucket: "inbox" }))];
+const done: TaskCard[] = [
+  card(
+    task(6, ID ? "Perbaiki cache Blazing" : "Fix the Blazing cache error", {
+      bucket: "done", completed_at: ago(45),
+      done_problem: ID ? "File cache korup saat tulis bersamaan" : "Cache file corrupted on concurrent writes",
+      done_solution: ID ? "Tulis atomik dengan rename" : "Atomic write with rename",
+    }),
+  ),
+  card(task(7, ID ? "Health check server A" : "Health check server A", { bucket: "done", completed_at: ago(130), kind: "major" })),
+];
+
+function hud(): HudView {
+  const tone = state === "chat" ? "chat" : state === "fun" ? "fun" : state === "paused" ? "paused" : "running";
+  return {
+    task: state === "empty" ? null : today[0],
+    depth: state === "empty" ? 0 : 1,
+    subtasks: state === "empty" ? [] : today[0].subtasks,
+    links: state === "empty" ? [] : today[0].links,
+    timer: tone === "chat" ? `CHAT 01:12` : tone === "fun" ? (ID ? "HIBURAN 00:08" : "DISTRACTION 00:08") : "17:42",
+    tone,
+    progress: 0.29,
+    banner: params.get("banner") ?? "",
+    focus_running: tone === "running",
+    can_return: true,
+    compact: params.get("compact") === "1",
+    pet_visible: true,
+  };
+}
+
+async function fakeSheet(): Promise<ArrayBuffer> {
+  const cw = 192, ch = 208;
+  const c = new OffscreenCanvas(cw * 8, ch * 9);
+  const g = c.getContext("2d")!;
+  for (let row = 0; row < 9; row++)
+    for (let col = 0; col < 6; col++) {
+      const x = col * cw + cw / 2, y = row * ch + ch / 2 + Math.sin(col) * 8;
+      g.fillStyle = "#38BDF8";
+      g.beginPath();
+      g.ellipse(x, y + 20, 70, 60, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#0F0F10";
+      g.beginPath();
+      g.arc(x - 22, y + 8, 8, 0, Math.PI * 2);
+      g.arc(x + 22, y + 8, 8, 0, Math.PI * 2);
+      g.fill();
+    }
+  return (await c.convertToBlob()).arrayBuffer();
+}
+
+const listeners: Record<string, ((p: unknown) => void)[]> = {};
+export function listen(event: string, handler: (p: unknown) => void) {
+  (listeners[event] ??= []).push(handler);
+  return () => {};
+}
+
+export async function invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (cmd) {
+    case "boot":
+      return { lang, strings: strings[lang], version: "0.3.0", settings: {} };
+    case "hud_view":
+      return hud();
+    case "active_task":
+      return state === "empty" ? null : today[0];
+    case "get_task":
+      return [...today, ...inbox, ...done].find((t) => t.id === args.id) ?? today[0];
+    case "queue_view":
+      return { today, inbox, max_active: 3, done_today: 2 };
+    case "done_view":
+      return { groups: [{ day: done[0].completed_at!.slice(0, 10), tasks: done }], count: done.length };
+    case "bb_threads":
+      return [
+        { id: "thr_abc123", title: "OJS 3.4 upgrade", status: "active", updated_at: "" },
+        { id: "thr_def456", title: "Payment plugin callback", status: "idle", updated_at: "" },
+        { id: "thr_ghi789", title: "Server health dashboard", status: "error", updated_at: "" },
+      ];
+    case "settings_view":
+      return {
+        settings: {
+          timebox_minutes: "25", max_active_today: "3", guard_enabled: "1", chat_detour_seconds: "120",
+          entertainment_detour_seconds: "20", chat_keywords: "discord,whatsapp,web.whatsapp,telegram,slack",
+          entertainment_keywords: "youtube,tiktok,instagram,twitter,x.com,reddit", pet_enabled: "1",
+          bb_monitor_enabled: "1", pet_id: "blob", language: "auto", capture_hotkey: "Ctrl+Alt+T", autostart: "0",
+        },
+        pets: [{ id: "blob", name: "Blob" }],
+        pets_dir: "C:\\Users\\you\\.codex\\pets",
+        version: "0.3.0",
+        windows: true,
+      };
+    case "pet_init":
+      return {
+        state: "running",
+        running: [
+          { key: "run:thr_abc123", kind: "running", title: "OJS 3.4 upgrade", subtitle: ID ? "BB berjalan · klik untuk buka" : "BB running · click to open", dismissible: false, opens_bb: true, thread_id: "thr_abc123" },
+          { key: "done:thr_def456", kind: "done", title: "Payment plugin callback", subtitle: ID ? "BB selesai · klik untuk buka" : "BB finished · click to open", dismissible: true, opens_bb: true, thread_id: "thr_def456" },
+        ],
+        pet: { id: "blob", name: "Blob", version: 1 },
+        pets: [{ id: "blob", name: "Blob", current: true }],
+      };
+    case "pet_sheet":
+      return fakeSheet();
+    case "copy_markdown":
+      return strings[lang]["queue.copied"];
+    case "export_markdown":
+      return strings[lang]["queue.exported"].replace("{path}", "C:\\Users\\you\\AppData\\Local\\focus-anchor\\reports\\week.md");
+    case "link_thread":
+      return { status: "linked", title: "OJS 3.4 upgrade", id: "thr_abc123" };
+    case "check_update":
+      return null;
+    default:
+      return undefined;
+  }
+}

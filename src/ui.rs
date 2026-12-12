@@ -132,39 +132,34 @@ impl View {
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
         }
-        let hud = gtk::ApplicationWindow::new(app);
-        hud.set_title("Focus Anchor");
-        hud.set_decorated(false);
-        hud.set_keep_above(true);
-        hud.set_skip_taskbar_hint(true);
-        hud.set_accept_focus(false);
-        hud.set_type_hint(gdk::WindowTypeHint::Utility);
-        hud.stick();
         let shell = gtk::Box::new(Vertical, 8);
         class(&shell, "hud-shell");
-        hud.add(&shell);
         let top = gtk::Box::new(Horizontal, 10);
         let title = label("Belum ada task", "hud-title");
-        title.set_max_width_chars(34);
+        title.set_max_width_chars(21);
         title.set_hexpand(true);
         let time = label("25:00", "hud-timer");
+        time.set_no_show_all(true);
         top.pack_start(&title, true, true, 0);
         top.pack_end(&time, false, false, 0);
         shell.pack_start(&top, false, false, 0);
         let step = label("Tambahkan task lewat +", "hud-step");
-        step.set_max_width_chars(44);
+        step.set_max_width_chars(30);
         shell.pack_start(&step, false, false, 0);
         let banner = label("", "hud-status-banner");
+        banner.set_no_show_all(true);
         shell.pack_start(&banner, false, false, 0);
         let actions = gtk::Box::new(Horizontal, 5);
         shell.pack_start(&actions, false, false, 0);
-        let toggle = button("▶ Mulai", "fa-btn-primary");
-        let done = button("✓", "fa-btn-done");
+        let toggle = button("Mulai", "fa-btn-primary");
+        let done = button("Selesai", "fa-btn-ghost");
+        toggle.set_no_show_all(true);
+        done.set_no_show_all(true);
         actions.pack_start(&toggle, false, false, 0);
         actions.pack_start(&done, false, false, 0);
         let queue = gtk::ApplicationWindow::new(app);
-        queue.set_title("Focus Anchor · Antrean");
-        queue.set_default_size(640, 580);
+        queue.set_title("achor · Task");
+        queue.set_default_size(560, 540);
         let queue_shell = gtk::Box::new(Vertical, 8);
         queue.add(&queue_shell);
         let tools = gtk::Box::new(Horizontal, 6);
@@ -173,7 +168,7 @@ impl View {
         let notebook = gtk::Notebook::new();
         queue_shell.pack_start(&notebook, true, true, 0);
         let mut task_lists = vec![];
-        for name in ["Hari Ini", "Inbox", "Selesai"] {
+        for name in ["Hari ini", "Inbox", "Selesai"] {
             let list = gtk::Box::new(Vertical, 6);
             list.set_border_width(12);
             notebook.append_page(&scroll(&list), Some(&gtk::Label::new(Some(name))));
@@ -195,12 +190,10 @@ impl View {
         agents_page.pack_start(&filter, false, false, 0);
         let agents_box = gtk::Box::new(Vertical, 6);
         agents_page.pack_start(&scroll(&agents_box), true, true, 0);
-        notebook.append_page(
-            &agents_page,
-            Some(&gtk::Label::new(Some("Running / Agents"))),
-        );
+        notebook.append_page(&agents_page, Some(&gtk::Label::new(Some("Aktivitas"))));
         let pet = gtk::ApplicationWindow::new(app);
         pet.set_title("achor");
+        let hud = pet.clone();
         pet.set_decorated(false);
         pet.set_keep_above(true);
         pet.set_skip_taskbar_hint(true);
@@ -216,20 +209,24 @@ impl View {
             pet.set_visual(Some(&visual));
         }
         let root = gtk::Box::new(Vertical, 6);
-        root.set_size_request(268, -1);
+        root.set_size_request(252, -1);
         pet.add(&root);
         let event = gtk::EventBox::new();
         event.set_visible_window(false);
-        event.set_halign(gtk::Align::End);
         event.add_events(
             gdk::EventMask::BUTTON_PRESS_MASK
                 | gdk::EventMask::BUTTON_RELEASE_MASK
                 | gdk::EventMask::POINTER_MOTION_MASK,
         );
         let image = gtk::Image::new();
-        event.add(&image);
+        image.set_halign(gtk::Align::End);
+        let handle = gtk::Box::new(Vertical, 4);
+        handle.pack_start(&image, false, false, 0);
+        handle.pack_start(&shell, false, false, 0);
+        event.add(&handle);
         root.pack_start(&event, false, false, 0);
-        let import = button("Import / pilih pet", "fa-btn-primary");
+        let import = button("Pilih pet…", "fa-btn-ghost");
+        import.set_halign(gtk::Align::End);
         root.pack_start(&import, false, false, 0);
         let pet_cards = gtk::Box::new(Vertical, 6);
         root.pack_start(&pet_cards, false, false, 0);
@@ -305,30 +302,70 @@ impl View {
                 b
             }};
         }
-        for b in [
-            action!("⚡ Sela", "Parkir tugas sementara", interrupt),
-            action!("↩", "Kembali ke window kerja", return_work),
-            action!("⇄", "Task berikutnya", rotate),
-            action!("☑", "Subtask", active_subtasks),
-            action!("BB", "Thread terkait", active_links),
-            action!("☰", "Antrean", show_queue),
-            action!("+", "Tambah task", capture),
+        actions.pack_end(
+            &action!("Task", "Buka task management", show_queue),
+            false,
+            false,
+            0,
+        );
+        let more = gtk::MenuButton::new();
+        more.set_label("⋯");
+        class(&more, "fa-btn-ghost");
+        let menu = gtk::Menu::new();
+        for (text, op) in [
+            ("Sela / interupsi", 0),
+            ("Kembali ke kerja", 1),
+            ("Ganti task", 2),
+            ("Subtask", 3),
+            ("Thread BB terkait", 4),
+            ("Tambah task", 5),
+            ("Pilih / import pet", 6),
+            ("Aktivitas", 7),
         ] {
-            actions.pack_start(&b, false, false, 0);
+            let item = gtk::MenuItem::with_label(text);
+            let weak = Rc::downgrade(&view);
+            item.connect_activate(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    match op {
+                        0 => v.interrupt(),
+                        1 => v.return_work(),
+                        2 => v.rotate(),
+                        3 => v.active_subtasks(),
+                        4 => v.active_links(),
+                        5 => v.capture(),
+                        6 => v.choose_pet(),
+                        _ => {
+                            v.show_queue();
+                            v.notebook.set_current_page(Some(3));
+                        }
+                    }
+                }
+            });
+            menu.append(&item);
         }
-        tools.pack_start(&action!("+ Task", "Tambah task", capture), false, false, 0);
-        tools.pack_start(
-            &action!("Quick wins", "Urutkan task singkat", quick_wins),
-            false,
-            false,
-            0,
-        );
-        tools.pack_start(
-            &action!("Ekspor Markdown", "Ekspor task selesai", export),
-            false,
-            false,
-            0,
-        );
+        menu.show_all();
+        more.set_popup(Some(&menu));
+        actions.pack_end(&more, false, false, 0);
+        let heading = label("Task", "panel-heading");
+        tools.pack_start(&heading, true, true, 0);
+        tools.pack_end(&action!("+ Task", "Tambah task", capture), false, false, 0);
+        let queue_more = gtk::MenuButton::new();
+        queue_more.set_label("⋯");
+        class(&queue_more, "fa-btn-ghost");
+        let queue_menu = gtk::Menu::new();
+        for (name, export) in [("Urutkan quick wins", false), ("Ekspor Markdown", true)] {
+            let item = gtk::MenuItem::with_label(name);
+            let weak = Rc::downgrade(&view);
+            item.connect_activate(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    if export { v.export() } else { v.quick_wins() }
+                }
+            });
+            queue_menu.append(&item);
+        }
+        queue_menu.show_all();
+        queue_more.set_popup(Some(&queue_menu));
+        tools.pack_end(&queue_more, false, false, 4);
         let weak = Rc::downgrade(&view);
         view.toggle.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
@@ -411,30 +448,36 @@ impl View {
             glib::Propagation::Stop
         });
         let weak = Rc::downgrade(&view);
-        view.pet
-            .add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
-        view.pet.connect_enter_notify_event(move |_, _| {
-            if let Some(v) = weak.upgrade() {
-                v.expanded.set(true);
-                v.refresh_pet_cards();
+        view.pet.connect_size_allocate(move |window, allocation| {
+            if weak.upgrade().is_none() {
+                return;
             }
-            glib::Propagation::Proceed
-        });
-        let weak = Rc::downgrade(&view);
-        view.pet.connect_leave_notify_event(move |_, e| {
-            if e.detail() != gdk::NotifyType::Inferior
-                && let Some(v) = weak.upgrade()
+            if let Some(display) = gdk::Display::default()
+                && let Some(monitor) = display.primary_monitor().or_else(|| display.monitor(0))
             {
-                v.expanded.set(false);
-                v.refresh_pet_cards();
+                let area = monitor.workarea();
+                let (x, y) = window.position();
+                let nx = x.clamp(
+                    area.x(),
+                    (area.x() + area.width() - allocation.width()).max(area.x()),
+                );
+                let ny = y.clamp(
+                    area.y(),
+                    (area.y() + area.height() - allocation.height()).max(area.y()),
+                );
+                if (nx, ny) != (x, y) {
+                    window.move_(nx, ny);
+                }
             }
-            glib::Propagation::Proceed
         });
         view.settings();
         view.refresh();
-        view.hud.show_all();
         view.pet.show_all();
-        view.queue.hide();
+        if no_pet {
+            view.show_queue();
+        } else {
+            view.queue.hide();
+        }
         view.restore_positions();
         view.load_saved_pet();
         view.refresh_pet_cards();
@@ -477,7 +520,7 @@ impl View {
                     &active
                         .as_ref()
                         .map(|t| format!("#1 {}", t.title))
-                        .unwrap_or_else(|| "Belum ada task Hari Ini".into()),
+                        .unwrap_or_else(|| "achor".into()),
                 );
                 self.step.set_text(
                     &active
@@ -495,8 +538,11 @@ impl View {
                                 .unwrap_or_default()
                         })
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "+ untuk tambah task · ☰ untuk antrean".into()),
+                        .unwrap_or_else(|| "Belum ada task aktif".into()),
                 );
+                self.toggle.set_visible(id.is_some());
+                self.done.set_visible(id.is_some());
+                self.time.set_visible(id.is_some());
                 self.toggle.set_sensitive(id.is_some());
                 self.done.set_sensitive(id.is_some());
             }
@@ -548,7 +594,7 @@ impl View {
         } else if task.bucket == "today" && rank >= max {
             class(&row, "waiting-row");
         }
-        row.set_border_width(10);
+        row.set_border_width(0);
         let top = gtk::Box::new(Horizontal, 5);
         let name = if task.bucket == "today" {
             format!("#{} {}", rank + 1, task.title)
@@ -590,6 +636,11 @@ impl View {
         }
         let controls = gtk::Box::new(Horizontal, 4);
         row.pack_start(&controls, false, false, 0);
+        let overflow = gtk::MenuButton::new();
+        overflow.set_label("⋯");
+        class(&overflow, "fa-btn-ghost");
+        top.pack_end(&overflow, false, false, 0);
+        let menu = gtk::Menu::new();
         let id = task.id;
         for (text, action) in [
             (
@@ -623,9 +674,8 @@ impl View {
             ("↓", 7),
             ("Hapus", 8),
         ] {
-            let b = button(text, "fa-btn-ghost");
             let weak = Rc::downgrade(self);
-            b.connect_clicked(move |_| {
+            let activate = move || {
                 if let Some(v) = weak.upgrade() {
                     match action {
                         0 => v.change(|s| s.focus(id)),
@@ -667,9 +717,44 @@ impl View {
                         }
                     }
                 }
-            });
-            controls.pack_start(&b, false, false, 0);
+            };
+            if action == 0 || action == 4 {
+                let b = button(
+                    if action == 4 && task.bucket != "done" {
+                        "Selesai"
+                    } else {
+                        text
+                    },
+                    "fa-btn-ghost",
+                );
+                if action == 0 && task.bucket == "today" && rank == 0 {
+                    b.set_label("Aktif");
+                    b.set_sensitive(false);
+                }
+                b.connect_clicked(move |_| activate());
+                controls.pack_start(&b, false, false, 0);
+            } else {
+                let item = gtk::MenuItem::with_label(match action {
+                    1 => "Edit task",
+                    2 => "Subtask",
+                    3 => "Thread BB",
+                    5 => {
+                        if task.bucket == "inbox" {
+                            "Pindah ke hari ini"
+                        } else {
+                            "Pindah ke inbox"
+                        }
+                    }
+                    6 => "Naik",
+                    7 => "Turun",
+                    _ => "Hapus task",
+                });
+                item.connect_activate(move |_| activate());
+                menu.append(&item);
+            }
         }
+        menu.show_all();
+        overflow.set_popup(Some(&menu));
         row
     }
     fn confirm(&self, message: &str) -> bool {
@@ -1114,7 +1199,7 @@ impl View {
         });
         page.pack_start(&quit, false, false, 0);
         self.notebook
-            .append_page(&scroll(&page), Some(&gtk::Label::new(Some("Pengaturan"))));
+            .append_page(&scroll(&page), Some(&gtk::Label::new(Some("Setelan"))));
     }
     fn load_saved_pet(&self) {
         let path = self.prefs.borrow()["petManifest"]
@@ -1148,7 +1233,7 @@ impl View {
         self.import.set_visible(self.animation.borrow().is_none());
     }
     fn choose_pet(self: &Rc<Self>) {
-        let dialog = self.dialog("Pet · Codex / Claude compatible");
+        let dialog = self.dialog("Pet");
         let choose = gtk::ComboBoxText::new();
         choose.append(Some(""), "Tidak ada pet dipilih");
         for pet in pets::discover() {
@@ -1159,7 +1244,21 @@ impl View {
         }
         choose.set_active_id(self.prefs.borrow()["petManifest"].as_str().or(Some("")));
         dialog.content_area().pack_start(&choose, false, false, 0);
-        let import = button("Import paket ZIP / pet.json…", "fa-btn-primary");
+        let preview = gtk::Image::new();
+        preview.set_size_request(80, 80);
+        dialog.content_area().pack_start(&preview, false, false, 0);
+        let preview_change = preview.clone();
+        choose.connect_changed(move |combo| {
+            preview_change.clear();
+            if let Some(path) = combo.active_id().filter(|id| !id.is_empty())
+                && let Ok(pet) = pets::read_manifest(Path::new(path.as_str()), "Preview")
+                && let Ok(sprite) = Sprite::load(&pet, 72)
+            {
+                preview_change.set_from_pixbuf(Some(sprite.frame(0, 0)));
+            }
+        });
+        choose.emit_by_name::<()>("changed", &[]);
+        let import = button("Import paket…", "fa-btn-primary");
         dialog.content_area().pack_start(&import, false, false, 0);
         let weak = Rc::downgrade(self);
         let choose_clone = choose.clone();
@@ -1315,14 +1414,6 @@ impl View {
     }
     fn refresh_pet_cards(&self) {
         clear(&self.pet_cards);
-        if let Ok(Some(task)) = self.store.borrow().active() {
-            self.pet_cards.pack_start(
-                &self.card(&format!("#1 {}", task.title), &task.next_step, "info", None),
-                false,
-                false,
-                0,
-            );
-        }
         let list = self.sessions.borrow();
         let visible = list
             .iter()
@@ -1333,20 +1424,24 @@ impl View {
             })
             .take(if self.expanded.get() { 5 } else { 2 });
         for session in visible {
-            let prefix = match session.status.as_str() {
-                "running" => "⚙",
-                "waiting" => "?",
-                "error" => "!",
-                _ => "✓",
-            };
             let detail = if session.action.is_empty() {
-                format!("{} · {}", session.source, session.status)
+                format!(
+                    "{} · {}",
+                    session.source,
+                    match session.status.as_str() {
+                        "running" => "Berjalan",
+                        "waiting" => "Perlu input",
+                        "error" => "Gagal",
+                        "idle" => "Selesai",
+                        _ => "Status belum tersedia",
+                    }
+                )
             } else {
                 format!("{} · {}", session.source, session.action)
             };
             self.pet_cards.pack_start(
                 &self.card(
-                    &format!("{prefix} {}", session.title),
+                    &session.title,
                     &detail,
                     if session.status == "running" {
                         "running"
@@ -1383,7 +1478,17 @@ impl View {
             .take(100)
         {
             let action = if session.action.is_empty() {
-                format!("{} · {}", session.source, session.status)
+                format!(
+                    "{} · {}",
+                    session.source,
+                    match session.status.as_str() {
+                        "running" => "Berjalan",
+                        "waiting" => "Perlu input",
+                        "error" => "Gagal",
+                        "idle" => "Selesai",
+                        _ => "Status belum tersedia",
+                    }
+                )
             } else {
                 format!(
                     "{} · {} · {}",
@@ -1412,16 +1517,13 @@ impl View {
         self.agents_box.show_all();
     }
     fn update_timer_label(&self) {
+        self.banner.set_visible(!self.banner.text().is_empty());
         let timer = self.timer.borrow();
         let text = format!("{:02}:{:02}", timer.remaining / 60, timer.remaining % 60);
         if self.time.text().as_str() != text {
             self.time.set_text(&text);
         }
-        let button = if timer.running {
-            "Ⅱ Jeda"
-        } else {
-            "▶ Mulai"
-        };
+        let button = if timer.running { "Ⅱ Jeda" } else { "Mulai" };
         if self.toggle.label().as_deref() != Some(button) {
             self.toggle.set_label(button);
         }
@@ -1587,18 +1689,23 @@ impl View {
             && let Some(monitor) = display.primary_monitor().or_else(|| display.monitor(0))
         {
             let area = monitor.workarea();
-            self.hud.move_(area.x() + area.width() - 460, area.y() + 36);
             let prefs = self.prefs.borrow();
             let x = prefs["x"]
                 .as_i64()
                 .map(|v| v as i32)
                 .unwrap_or(area.x() + area.width() - 290)
-                .clamp(area.x(), area.x() + area.width() - 268);
+                .clamp(
+                    area.x(),
+                    area.x() + area.width() - self.pet.size().0.max(252),
+                );
             let y = prefs["y"]
                 .as_i64()
                 .map(|v| v as i32)
                 .unwrap_or(area.y() + area.height() - 340)
-                .clamp(area.y(), area.y() + area.height() - 240);
+                .clamp(
+                    area.y(),
+                    area.y() + area.height() - self.pet.size().1.max(100),
+                );
             self.pet.move_(x, y);
         }
     }
@@ -1638,7 +1745,13 @@ impl View {
                 self.show_queue();
                 self.notebook.set_current_page(Some(3));
             }
-            _ => self.hud.show_all(),
+            _ => {
+                if self.no_pet {
+                    self.show_queue();
+                } else {
+                    self.pet.show();
+                }
+            }
         }
     }
     pub fn self_test(self: &Rc<Self>, dir: &Path) {
@@ -1694,7 +1807,11 @@ impl View {
                         v.title.text().contains("Native Rust task"),
                     ),
                     ("Queue pages", v.notebook.n_pages() == 5),
-                    ("Running cards", v.pet_cards.children().len() >= 3),
+                    (
+                        "One compact floating window",
+                        v.hud == v.pet && v.pet.size().0 <= 290,
+                    ),
+                    ("Running cards", v.pet_cards.children().len() >= 2),
                     (
                         "BB card has its content",
                         v.pet_cards

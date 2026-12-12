@@ -1,8 +1,15 @@
 # Focus Anchor / achor
 
 Lightweight Linux task companion, written in Rust with GTK 3 and SQLite. Keeps the
-original Focus Anchor HUD and task workflow, with an optional imported pet and
+Focus Anchor task workflow, with a compact floating HUD, optional imported pet, and
 BB, Codex, and Claude activity cards.
+
+The native Linux interface follows the current upstream graphite palette and
+compact task hierarchy. The floating controls share one window with the pet;
+secondary task actions live in menus instead of an always-visible toolbar.
+References: [upstream HUD](https://github.com/siluthfi/focus-anchor/blob/main/app/src/views/Hud.tsx),
+[upstream pet](https://github.com/siluthfi/focus-anchor/blob/main/app/src/views/Pet.tsx),
+and [Pets controls](https://learn.chatgpt.com/docs/pets).
 
 ## Task management
 
@@ -93,6 +100,15 @@ The Agents tab also lists recent sessions and their latest public action.
 BB thread opening requires a working local `bb` CLI connected to the relevant
 project/server. A stale or temporarily incomplete bridge snapshot is retained
 with an unknown status after its heartbeat expires.
+
+## Windows
+
+The upstream Rust/Tauri application in `app/` is retained. Download its Windows
+setup executable from GitHub Releases, or use `install.ps1` to download and launch
+the latest published Windows installer. `-Installer PATH` uses a local installer.
+The legacy Python/Qt implementation and Python installer have been removed.
+The Linux native GTK app and Windows Tauri app share the existing database schema;
+their desktop UI implementations remain separate.
 
 ## Build and check
 

@@ -5,7 +5,9 @@ __pycache__/
 *.sock
 .DS_Store
 *.zip
-
-/dist/
-
 /target/
+/dist/
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/

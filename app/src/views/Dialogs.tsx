@@ -1,0 +1,191 @@
+import { For, Show, createResource, createSignal, type JSX } from "solid-js";
+import { call, win, type Task, type TaskCard } from "../api";
+import { t } from "../i18n";
+import { Btn, KindPicker, autoGrow, useEscape, useFitWindow } from "../ui";
+
+/** Shared frame for the small task dialogs. */
+function Dialog(props: { width: number; title: string; heading?: string; children: JSX.Element; onEnter?: () => void }) {
+  let panel: HTMLDivElement | undefined;
+  useFitWindow(() => panel, { width: props.width, center: true });
+  useEscape(() => void win.close());
+  const onKey = (e: KeyboardEvent) => {
+    const inTextarea = (e.target as HTMLElement).tagName === "TEXTAREA";
+    if (props.onEnter && e.key === "Enter" && (!inTextarea || e.ctrlKey)) {
+      e.preventDefault();
+      props.onEnter();
+    }
+  };
+  return (
+    <div ref={panel} class="panel dialog" style={{ width: `${props.width}px` }} onKeyDown={onKey}>
+      <div class="dialog-head">
+        <span class="title">{props.title}</span>
+        <Show when={props.heading}>
+          <span class="muted wrap">{props.heading}</span>
+        </Show>
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
+const focusSoon = (el: HTMLElement) => setTimeout(() => el.focus(), 40);
+
+// ------------------------------------------------------------------------------ next step
+
+export function Step() {
+  const [task] = createResource(() => call<Task | null>("active_task"));
+  const [text, setText] = createSignal<string | null>(null);
+  const value = () => text() ?? task()?.next_step ?? "";
+  const save = async () => {
+    const tk = task();
+    if (tk) await call("update_task", { id: tk.id, next_step: value().trim() });
+    await win.close();
+  };
+  return (
+    <Show when={task.state === "ready"}>
+      <Dialog width={460} title={t("step.title")} heading={t("step.label", { title: task()?.title ?? "" })} onEnter={() => void save()}>
+        <input ref={focusSoon} class="input large" placeholder={t("step.placeholder")} value={value()} onInput={(e) => setText(e.currentTarget.value)} />
+        <div class="dialog-foot">
+          <span class="spacer" />
+          <Btn variant="ghost" label={t("common.cancel")} onClick={() => void win.close()} />
+          <Btn variant="primary" label={t("common.save")} onClick={() => void save()} />
+        </div>
+      </Dialog>
+    </Show>
+  );
+}
+
+// ------------------------------------------------------------------------------ timebox finished
+
+export function Timebox() {
+  const [task] = createResource(() => call<Task | null>("active_task"));
+  const [text, setText] = createSignal<string | null>(null);
+  const crumb = () => (text() ?? task()?.next_step ?? "").trim();
+  const act = async (action: "done" | "extend" | "rotate") => {
+    const tk = task();
+    if (tk) await call("timebox_action", { action, task_id: tk.id, breadcrumb: crumb() });
+    await win.close();
+  };
+  return (
+    <Show when={task.state === "ready"}>
+      <Dialog width={500} title={t("timebox.title")} heading={t("timebox.heading", { title: task()?.title ?? "" })} onEnter={() => void act("extend")}>
+        <input ref={focusSoon} class="input large" placeholder={t("timebox.placeholder")} value={task()?.next_step ?? ""} onInput={(e) => setText(e.currentTarget.value)} />
+        <div class="dialog-foot">
+          <span class="spacer" />
+          <Btn icon="arrow-down" label={t("timebox.rotate")} onClick={() => void act("rotate")} />
+          <Btn variant="primary" icon="play" label={t("timebox.extend")} onClick={() => void act("extend")} />
+          <Btn icon="check" tone="done" label={t("timebox.done")} onClick={() => void act("done")} />
+        </div>
+      </Dialog>
+    </Show>
+  );
+}
+
+// ------------------------------------------------------------------------------ done notes
+
+export function Notes(props: { params: Record<string, string> }) {
+  const id = Number(props.params.task_id);
+  const just = props.params.just === "1";
+  const [task] = createResource(() => call<TaskCard | null>("get_task", { id }));
+  const fields = [
+    { key: "problem", label: "notes.problem", hint: "notes.problem_hint", init: (x: Task) => x.done_problem },
+    { key: "solution", label: "notes.solution", hint: "notes.solution_hint", init: (x: Task) => x.done_solution },
+    { key: "action", label: "notes.action", hint: "notes.action_hint", init: (x: Task) => x.done_action },
+  ] as const;
+  const values: Record<string, string> = {};
+  const save = async () => {
+    const tk = task();
+    if (!tk) return;
+    await call("save_done_notes", {
+      id,
+      problem: values.problem ?? tk.done_problem,
+      solution: values.solution ?? tk.done_solution,
+      action: values.action ?? tk.done_action,
+    });
+    await win.close();
+  };
+  return (
+    <Show when={task()}>
+      <Dialog
+        width={540}
+        title={t("notes.title")}
+        heading={just ? t("notes.heading_done", { title: task()!.title }) : t("notes.heading", { title: task()!.title })}
+      >
+        <span class="muted wrap">{t("notes.sub")}</span>
+        <For each={fields}>
+          {(f, i) => (
+            <>
+              <span class="field-label">{t(f.label)}</span>
+              <textarea
+                ref={(el) => {
+                  autoGrow(el, 58, 140);
+                  if (i() === 0) focusSoon(el);
+                }}
+                class="textarea"
+                placeholder={t(f.hint)}
+                value={f.init(task()!)}
+                onInput={(e) => (values[f.key] = e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && e.ctrlKey) {
+                    e.preventDefault();
+                    void save();
+                  }
+                }}
+              />
+            </>
+          )}
+        </For>
+        <div class="dialog-foot">
+          <span class="spacer" />
+          <Btn variant="ghost" label={just ? t("common.skip") : t("common.cancel")} onClick={() => void win.close()} />
+          <Btn variant="primary" icon="check" label={t("notes.save")} onClick={() => void save()} />
+        </div>
+      </Dialog>
+    </Show>
+  );
+}
+
+// ------------------------------------------------------------------------------ edit task
+
+export function EditTask(props: { params: Record<string, string> }) {
+  const id = Number(props.params.task_id);
+  const [task] = createResource(() => call<TaskCard | null>("get_task", { id }));
+  const [kind, setKind] = createSignal<string | null>(null);
+  const v: Record<string, string> = {};
+  const save = async () => {
+    const tk = task();
+    if (!tk) return;
+    await call("update_task", {
+      id,
+      title: (v.title ?? tk.title).trim() || tk.title,
+      kind: kind() ?? tk.kind,
+      next_step: v.step ?? tk.next_step,
+      due_time: v.due ?? tk.due_time,
+      description: v.desc ?? tk.description,
+    });
+    await win.close();
+  };
+  return (
+    <Show when={task()}>
+      <Dialog width={520} title={t("edit.title")} onEnter={() => void save()}>
+        <span class="field-label">{t("edit.title_label")}</span>
+        <input ref={focusSoon} class="input large" value={task()!.title} onInput={(e) => (v.title = e.currentTarget.value)} />
+        <div class="row">
+          <KindPicker value={kind() ?? task()!.kind} onChange={setKind} />
+          <span class="spacer" />
+          <span class="field-label" style={{ margin: 0 }}>{t("edit.due_label")}</span>
+          <input class="input narrow" placeholder={t("capture.due_placeholder")} value={task()!.due_time} onInput={(e) => (v.due = e.currentTarget.value)} />
+        </div>
+        <span class="field-label">{t("edit.step_label")}</span>
+        <input class="input" placeholder={t("edit.step_placeholder")} value={task()!.next_step} onInput={(e) => (v.step = e.currentTarget.value)} />
+        <span class="field-label">{t("edit.desc_label")}</span>
+        <textarea ref={(el) => autoGrow(el, 96, 180)} class="textarea" value={task()!.description} onInput={(e) => (v.desc = e.currentTarget.value)} />
+        <div class="dialog-foot">
+          <span class="spacer" />
+          <Btn variant="ghost" label={t("common.cancel")} onClick={() => void win.close()} />
+          <Btn variant="primary" label={t("common.save")} onClick={() => void save()} />
+        </div>
+      </Dialog>
+    </Show>
+  );
+}

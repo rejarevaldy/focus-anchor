@@ -165,6 +165,11 @@ pub struct View {
     mode: gtk::ComboBoxText,
     show_pet: gtk::CheckButton,
     companion: gtk::Box,
+    shell: gtk::Box,
+    heading: gtk::Box,
+    compact_date: gtk::Label,
+    add_task: gtk::Button,
+    settings_shortcut: gtk::Button,
     progress_marker: gtk::Box,
     progress_id: Cell<Option<i64>>,
     date_label: gtk::Label,
@@ -412,6 +417,19 @@ impl View {
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
         // Pet selection lives in More; keep the navigation to three primary actions.
+        let add_task = icon_button("list-add-symbolic", "Add task · Ctrl+N", "fa-btn");
+        add_task.set_label("Add task");
+        let compact_date = label(
+            &chrono::Local::now().format("%d %b").to_string(),
+            "hud-step",
+        );
+        compact_date.set_no_show_all(true);
+        let settings_shortcut = icon_button(
+            "preferences-system-symbolic",
+            "Settings · Ctrl+,",
+            "fa-btn-ghost",
+        );
+        settings_shortcut.set_no_show_all(true);
         let tasks = icon_button("view-list-symbolic", "Open your task list", "fa-btn");
         tasks.set_label("Tasks");
         let activity = button("", "fa-btn-ghost");
@@ -501,6 +519,11 @@ impl View {
             mode: mode.clone(),
             show_pet: show_pet.clone(),
             companion: root.clone(),
+            shell: shell.clone(),
+            heading: mode_bar.clone(),
+            compact_date: compact_date.clone(),
+            add_task: add_task.clone(),
+            settings_shortcut: settings_shortcut.clone(),
             progress_marker,
             progress_id: Cell::new(None),
             date_label,
@@ -592,15 +615,22 @@ impl View {
                 b
             }};
         }
-        let add_task = icon_button("list-add-symbolic", "Add task · Ctrl+N", "fa-btn");
-        add_task.set_label("Add task");
         let weak = Rc::downgrade(&view);
         add_task.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
                 v.capture();
             }
         });
+        actions.pack_start(&compact_date, false, false, 0);
         actions.pack_start(&add_task, false, false, 0);
+        let weak = Rc::downgrade(&view);
+        settings_shortcut.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_queue();
+                v.notebook.set_current_page(Some(5));
+            }
+        });
+        actions.pack_end(&settings_shortcut, false, false, 0);
         let weak = Rc::downgrade(&view);
         tasks.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
@@ -938,6 +968,7 @@ impl View {
         }
     }
     pub fn refresh(self: &Rc<Self>) {
+        self.sync_companion_layout();
         self.refresh_progress();
         let active = self.store.borrow().active();
         match active {
@@ -1068,6 +1099,61 @@ impl View {
         self.refresh_calendar();
         self.refresh_pet_cards();
         self.update_timer_label();
+    }
+    fn compact_pet(&self) -> bool {
+        self.show_pet.is_active() && self.animation.borrow().is_some() && !self.is_focus_mode()
+    }
+    fn sync_companion_layout(&self) {
+        let compact = self.compact_pet();
+        if compact && !self.shell.style_context().has_class("pet-controls") {
+            self.tasks_expanded.set(false);
+            self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
+            self.task_preview.hide();
+            self.expanded.set(false);
+            self.pet_cards.hide();
+        }
+        self.heading.set_no_show_all(true);
+        for child in self.heading.children() {
+            child.show_all();
+        }
+        self.heading.set_visible(!compact);
+        self.compact_date.set_visible(compact);
+        self.settings_shortcut.set_visible(compact);
+        self.add_task
+            .set_label(if compact { "" } else { "Add task" });
+        self.shell.set_halign(if compact {
+            gtk::Align::End
+        } else {
+            gtk::Align::Fill
+        });
+        if compact {
+            class(&self.shell, "pet-controls");
+            class(&self.task_preview, "thread-list");
+        } else {
+            self.shell.style_context().remove_class("pet-controls");
+            self.task_preview
+                .style_context()
+                .remove_class("thread-list");
+        }
+        let parent = if compact {
+            &self.companion
+        } else {
+            &self.shell
+        };
+        if self.task_preview.parent().as_ref() != Some(parent.upcast_ref()) {
+            if let Some(old) = self
+                .task_preview
+                .parent()
+                .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+            {
+                old.remove(&self.task_preview);
+            }
+            parent.pack_start(&self.task_preview, false, false, 0);
+            if compact {
+                parent.reorder_child(&self.task_preview, 3);
+            }
+        }
+        self.pet.resize(1, 1);
     }
     fn progress_task(&self) -> Option<Task> {
         let store = self.store.borrow();
@@ -2340,7 +2426,7 @@ impl View {
             *self.animation.borrow_mut() = None;
             self.image.hide();
             self.import.hide();
-            self.pet.resize(1, 1);
+            self.sync_companion_layout();
             return;
         }
         let path = self.prefs.borrow()["petManifest"]
@@ -2373,7 +2459,7 @@ impl View {
         }
         self.image.set_visible(self.animation.borrow().is_some());
         self.import.set_visible(self.animation.borrow().is_none());
-        self.pet.resize(1, 1);
+        self.sync_companion_layout();
     }
     fn pet_tile(pet: Option<&pets::Pet>) -> gtk::Box {
         let tile = gtk::Box::new(Vertical, 6);
@@ -2863,6 +2949,10 @@ impl View {
     }
     fn update_timer_label(&self) {
         let date = chrono::Local::now().format("%a, %d %b").to_string();
+        let compact_date = chrono::Local::now().format("%d %b").to_string();
+        if self.compact_date.text().as_str() != compact_date {
+            self.compact_date.set_text(&compact_date);
+        }
         if self.date_label.text().as_str() != date {
             self.date_label.set_text(&date);
         }
@@ -3412,6 +3502,11 @@ impl View {
                 v.tasks_expanded.set(true);
                 v.mode.set_active_id(Some("tasks"));
                 checks.push((
+                    "Pet task mode starts with collapsed trays",
+                    !v.tasks_expanded.get() && !v.expanded.get(),
+                ));
+                v.tasks_toggle.emit_clicked();
+                checks.push((
                     "Task list mode pauses focus and shows tasks",
                     !v.timer.borrow().running
                         && v.task_preview.is_visible()
@@ -3429,9 +3524,18 @@ impl View {
                 }
                 settle_layout();
                 let open_height = v.pet.size().1;
+                checks.push((
+                    "Pet task mode uses a toolbar without the full header",
+                    !v.heading.is_visible() && v.shell.allocated_height() < 50,
+                ));
+                checks.push((
+                    "Pet task list opens outside the toolbar",
+                    v.task_preview.parent().as_ref() == Some(v.companion.upcast_ref()),
+                ));
                 v.tasks_toggle.emit_clicked();
                 settle_layout();
                 let closed_height = v.pet.size().1;
+                let _ = v.screenshot(&dir.join("pet-toolbar.png"));
                 checks.push((
                     "Tasks button collapses the list",
                     !v.task_preview.is_visible(),
@@ -3607,6 +3711,7 @@ impl View {
                     v.timer.borrow().active == before,
                 ));
                 v.mode.set_active_id(Some("tasks"));
+                v.tasks_toggle.emit_clicked();
                 fn quick_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
                     if let Some(button) = widget.downcast_ref::<gtk::Button>()
                         && (button.label().as_deref() == Some(name)

@@ -269,3 +269,9 @@ button.thread-row:hover { background: var(--surface-2); }
 
 .companion-progress { display:flex; align-items:center; gap:8px; padding:5px 10px; font-size:12px; }
 .progress-label { flex:none; font-size:10px; color:#7dd3fc; }
+
+.companion-controls.pet-mini { align-self: flex-end; width: max-content; max-width: 100%; padding: 3px 5px; gap: 0; background: rgba(19,22,27,.94); }
+.pet-mini .row.tight { justify-content: flex-start; gap: 3px; }
+.pet-mini time { font-size: 10px; padding: 0 3px; white-space: nowrap; }
+.pet-mini .btn { padding: 0 5px; }
+.pet-mini .btn.icon { padding: 0; }

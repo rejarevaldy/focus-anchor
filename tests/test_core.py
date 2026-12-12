@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -235,17 +236,27 @@ class TestBBMonitorAndPets(unittest.TestCase):
         self.assertEqual([t.id for t in s1.recent_finished], ["thr_1"])
 
     def test_discover_local_codex_pets(self) -> None:
-        from focus_anchor.pet import SpriteSheetFrames
+        from focus_anchor.pet import GdkPixbuf, SpriteSheetFrames
 
-        pets = discover_pets()
-        self.assertGreaterEqual(len(pets), 1)
-        for p in pets:
-            self.assertTrue(p.spritesheet_path.is_file())
-            sf = SpriteSheetFrames(p.spritesheet_path, sprite_version=p.sprite_version)
-            # Both v1 (8x9 = 1872px) and v2 (8x11 = 2288px) must slice to 192x208 cells
-            self.assertEqual(sf.cell_width, 192)
-            self.assertEqual(sf.cell_height, 208)
-            self.assertGreaterEqual(len(sf.get_frames("idle")), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for version, rows in [(1, 9), (2, 11)]:
+                folder = root / f"fixture-v{version}"
+                folder.mkdir()
+                sheet = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 1536, rows * 208)
+                sheet.fill(0x446644FF)
+                sheet.savev(str(folder / "spritesheet.png"), "png", [], [])
+                (folder / "pet.json").write_text(json.dumps({
+                    "id": folder.name, "displayName": folder.name,
+                    "spritesheetPath": "spritesheet.png", "spriteVersionNumber": version,
+                }))
+            pets = discover_pets(root)
+            self.assertEqual(len(pets), 2)
+            for pet in pets:
+                sf = SpriteSheetFrames(pet.spritesheet_path, sprite_version=pet.sprite_version)
+                self.assertEqual(sf.cell_width, 192)
+                self.assertEqual(sf.cell_height, 208)
+                self.assertGreaterEqual(len(sf.get_frames("idle")), 1)
 
 
 if __name__ == "__main__":

@@ -25,3 +25,7 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 echo "Installed: $HOME/.local/bin/focus-anchor"
 echo "Run: focus-anchor &"
 echo "Optional GNOME shortcut (Super+Shift+T): $APP_DIR/scripts/setup-shortcut.sh"
+
+if [[ "${1:-}" == --with-rust-pet ]]; then
+  "$APP_DIR/rust-pet/install.sh"
+fi

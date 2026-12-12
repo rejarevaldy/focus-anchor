@@ -1,0 +1,17 @@
+[package]
+name = "achor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Optional small Rust desktop pet for Focus Anchor"
+
+[dependencies]
+serde_json = "1"
+fs2 = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

@@ -29,6 +29,7 @@ def main() -> int:
     parser.add_argument("--status", action="store_true", help="Cetak task aktif #1 di terminal")
     parser.add_argument("--week", action="store_true", help="Cetak catatan task selesai minggu ini (Markdown)")
     parser.add_argument("--version", action="store_true", help="Tampilkan versi")
+    parser.add_argument("--no-pet", action="store_true", help="Start without the Python pet (for an external companion)")
     args = parser.parse_args()
 
     if args.version:
@@ -74,7 +75,7 @@ def main() -> int:
     from focus_anchor.ui import FocusAnchorApp  # noqa: E402
 
     initial = "capture" if (args.capture or args.sela) else ("queue" if args.queue else None)
-    app = FocusAnchorApp(initial_action=initial)
+    app = FocusAnchorApp(initial_action=initial, enable_pet=not args.no_pet)
     app.run()
     return 0
 

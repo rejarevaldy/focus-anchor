@@ -5,3 +5,5 @@ __pycache__/
 *.sock
 .DS_Store
 *.zip
+
+/dist/

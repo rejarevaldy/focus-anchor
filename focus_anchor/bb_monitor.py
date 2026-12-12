@@ -20,6 +20,7 @@ class BBThreadSummary:
     title: str
     status: str  # "active" | "idle" | "error"
     updated_at: str = ""
+    last_action: str = ""
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,7 @@ def _parse_entry(entry: dict, fallback_status: str) -> Optional[BBThreadSummary]
     title = (entry.get("title") or "").strip() or f"Thread {tid[:10]}"
     status = str(entry.get("status") or fallback_status).lower()
     updated_at = str(entry.get("updatedAt") or "")
-    return BBThreadSummary(id=tid, title=title, status=status, updated_at=updated_at)
+    return BBThreadSummary(id=tid, title=title, status=status, updated_at=updated_at, last_action=str(entry.get("lastAction") or "")[:240])
 
 
 def parse_threads_json(raw_json: str) -> list[BBThreadSummary]:

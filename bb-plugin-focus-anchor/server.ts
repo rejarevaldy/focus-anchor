@@ -6,6 +6,7 @@ type ThreadDTO = {
 };
 
 type PublishedThread = {
+  lastAction?: string;
   id: string;
   title: string;
   status: "active" | "idle" | "error";
@@ -21,7 +22,7 @@ const TARGET_PATH =
   `${process.env.HOME ?? "/tmp"}/.cache/focus-anchor-bb.json`;
 const MAX_RECENT = 8;
 
-function toPublished(thread: ThreadDTO, status: "active" | "idle" | "error"): PublishedThread {
+function toPublished(thread: ThreadDTO, status: "active" | "idle" | "error", lastAction?: string | null): PublishedThread {
   const title = (thread.title ?? "").trim() || `Thread ${thread.id.slice(0, 10)}`;
   const rawTs = typeof thread.updatedAt === "number" ? thread.updatedAt : Date.now();
   return {
@@ -29,10 +30,15 @@ function toPublished(thread: ThreadDTO, status: "active" | "idle" | "error"): Pu
     title,
     status,
     updatedAt: rawTs,
+    ...(lastAction ? { lastAction: lastAction.replace(/\s+/g, " ").trim().slice(0, 240) } : {}),
   };
 }
 
 export default function focusAnchorBridge(bb: any) {
+  const settings = bb.settings.define({
+    hostName: { type: "string", label: "Target host name", default: TARGET_HOST_NAME },
+    statePath: { type: "string", label: "Bridge file path on target host", default: TARGET_PATH },
+  });
   const activeMap = new Map<string, PublishedThread>();
   const recentFinished: PublishedThread[] = [];
   const recentErrored: PublishedThread[] = [];
@@ -78,8 +84,10 @@ export default function focusAnchorBridge(bb: any) {
     try {
       const hosts = (await bb.sdk.hosts.list?.()) ?? [];
       const connected = hosts.filter((h: any) => h?.status === "connected" && h?.id);
-      const match = TARGET_HOST_NAME
-        ? connected.find((h: any) => String(h.name ?? "").toLowerCase() === TARGET_HOST_NAME)
+      const { hostName } = await settings.get();
+      const target = hostName.trim().toLowerCase();
+      const match = target
+        ? connected.find((h: any) => String(h.name ?? "").toLowerCase() === target)
         : connected[0];
       if (match?.id) {
         cachedHostId = String(match.id);
@@ -116,9 +124,10 @@ export default function focusAnchorBridge(bb: any) {
       .then(async () => {
         const hostId = await resolveTargetHostId();
         if (!hostId) return;
+        const { statePath } = await settings.get();
         await bb.sdk.files.write({
           hostId,
-          path: TARGET_PATH,
+          path: statePath,
           content: payload,
         });
       })
@@ -127,6 +136,8 @@ export default function focusAnchorBridge(bb: any) {
         bb.log?.warn?.(`focus-anchor-bridge write failed: ${String(err)}`);
       });
   }
+
+  settings.onChange(() => { cachedHostId = null; flush(); });
 
   bb.events.on("thread.active", ({ thread }: { thread: ThreadDTO }) => {
     if (!thread?.id) return;
@@ -138,10 +149,10 @@ export default function focusAnchorBridge(bb: any) {
     flush();
   });
 
-  bb.events.on("thread.idle", ({ thread }: { thread: ThreadDTO }) => {
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }: { thread: ThreadDTO; lastAssistantText?: string | null }) => {
     if (!thread?.id) return;
     const wasActive = activeMap.delete(thread.id);
-    const pub = toPublished(thread, "idle");
+    const pub = toPublished(thread, "idle", lastAssistantText);
     if (wasActive || thread.title) {
       pushRecent(recentFinished, pub);
     }

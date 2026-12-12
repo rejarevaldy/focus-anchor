@@ -54,11 +54,45 @@ Optional GNOME global shortcut (`Super+Shift+T`):
 }
 ```
 
+## Install from a release
+
+Linux x86_64 releases include a prebuilt optional pet; Rust is only needed when
+building from source. Install the GTK/Python requirements above, then download
+`install-release.sh` from the release assets and run:
+
+```bash
+bash install-release.sh --with-rust-pet
+```
+
+Omit `--with-rust-pet` for the existing Python app only. The downloader checks
+`SHA256SUMS`, installs into a separate release directory, and keeps older versions
+for rollback. Set `FOCUS_ANCHOR_VERSION=vX.Y.Z` to choose a release. Nothing is
+published until a maintainer pushes a version tag after merging this workflow.
+
+## Optional Rust pet
+
+`achor` is a small, always-on-top Rust companion that reuses the existing BB bridge
+and task manager. It supports a built-in pet, custom images, and optional Codex
+sprites. The default Python app and installer are unchanged. See
+[`rust-pet/README.md`](rust-pet/README.md) for installation. Start Focus Anchor with
+`--no-pet` when using the external companion to avoid showing two pets.
+
+The bridge target can also be configured in BB plugin settings (`hostName` and
+`statePath`); existing environment variables remain the defaults. Completion
+events publish an optional short `lastAction` summary for pet cards.
+
 ## Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Release workflow
+
+PRs run Python/BB/Rust checks and build a downloadable Linux x86_64 artifact.
+Pushing a `v*` tag runs the same checks, then publishes the package, checksums,
+and installer as GitHub release assets. Publishing is restricted to tag pushes;
+PR checks have read-only permissions. Builds target Ubuntu 22.04 (glibc 2.35+).
 
 ## License
 

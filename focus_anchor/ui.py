@@ -48,7 +48,8 @@ def _window_xid(win: Optional[Gtk.Window]) -> Optional[int]:
 
 
 class FocusAnchorApp:
-    def __init__(self, initial_action: Optional[str] = None) -> None:
+    def __init__(self, initial_action: Optional[str] = None, *, enable_pet: bool = True) -> None:
+        self._enable_pet = enable_pet
         self.store = TaskStore()
         self.guard = DetourGuard(self._load_guard_config())
         self.ipc = IPCServer(self._on_ipc_command)
@@ -122,16 +123,17 @@ class FocusAnchorApp:
     # =========================================================================
 
     def _init_pet_and_bb_monitor(self) -> None:
-        pet_id = self.store.get_setting("pet_id")
-        self.pet = PetCompanionWindow(
-            pet_id=pet_id,
-            on_select_pet=lambda pid: self.store.set_setting("pet_id", pid),
-            on_open_bb=self._focus_bb_window,
-            on_hide_requested=self._toggle_pet_visibility,
-            get_status_summary=self._format_pet_status_summary,
-        )
-        if self.store.get_bool_setting("pet_enabled") and self.pet.frames is not None:
-            self.pet.show()
+        if self._enable_pet:
+            pet_id = self.store.get_setting("pet_id")
+            self.pet = PetCompanionWindow(
+                pet_id=pet_id,
+                on_select_pet=lambda pid: self.store.set_setting("pet_id", pid),
+                on_open_bb=self._focus_bb_window,
+                on_hide_requested=self._toggle_pet_visibility,
+                get_status_summary=self._format_pet_status_summary,
+            )
+            if self.store.get_bool_setting("pet_enabled") and self.pet.frames is not None:
+                self.pet.show()
 
         self.bb_monitor = BBMonitor(
             on_snapshot=lambda snap: GLib.idle_add(self._on_bb_snapshot, snap),
@@ -243,7 +245,7 @@ class FocusAnchorApp:
                         key=f"done:{t.id}",
                         kind="done",
                         title=t.title,
-                        subtitle=_sub_for(t.id, "BB selesai"),
+                        subtitle=t.last_action or _sub_for(t.id, "BB selesai"),
                         dismissible=True,
                         opens_bb=True,
                         thread_id=t.id,

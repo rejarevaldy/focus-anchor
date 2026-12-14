@@ -175,11 +175,11 @@ export function autoGrow(el: HTMLTextAreaElement, min = 58, max = 160) {
   queueMicrotask(resize);
 }
 
-export const NAVIGATION_SHORTCUTS = [["Ctrl+N","Add task"],["Ctrl+1","Tasks"],["Ctrl+2","Activity"],["Ctrl+,","Settings"],["Esc","Close window / collapse panels"]] as const;
-export function useNavigationShortcuts(actions:{capture:()=>void;tasks:()=>void;activity:()=>void;settings:()=>void}) {
+export const NAVIGATION_SHORTCUTS = [["Ctrl+N","Add task"],["Ctrl+1","Tasks"],["Ctrl+2","Activity"],["Ctrl+3","Calendar"],["Ctrl+,","Settings"],["Esc","Close window / collapse panels"]] as const;
+export function useNavigationShortcuts(actions:{capture:()=>void;tasks:()=>void;activity:()=>void;calendar:()=>void;settings:()=>void}) {
  const handler=(event:KeyboardEvent)=>{
   if(!event.ctrlKey||event.altKey||event.metaKey)return;
-  const action=({n:actions.capture,"1":actions.tasks,"2":actions.activity,",":actions.settings} as Record<string,()=>void>)[event.key.toLowerCase()];
+  const action=({n:actions.capture,"1":actions.tasks,"2":actions.activity,"3":actions.calendar,",":actions.settings} as Record<string,()=>void>)[event.key.toLowerCase()];
   if(action){event.preventDefault();action();}
  };
  onMount(()=>window.addEventListener("keydown",handler));onCleanup(()=>window.removeEventListener("keydown",handler));

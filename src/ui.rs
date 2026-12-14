@@ -199,7 +199,7 @@ pub struct View {
     overlay: gtk::ApplicationWindow,
     overlay_message: gtk::Label,
     snooze_button: gtk::Button,
-    ticks: Cell<u64>,
+    last_housekeeping: Cell<Instant>,
     no_pet: bool,
 }
 impl View {
@@ -558,7 +558,7 @@ impl View {
             overlay,
             overlay_message,
             snooze_button,
-            ticks: Cell::new(0),
+            last_housekeeping: Cell::new(Instant::now()),
             no_pet,
         });
         let weak = Rc::downgrade(&view);
@@ -944,14 +944,7 @@ impl View {
         view.restore_positions();
         view.load_saved_pet();
         view.refresh_pet_cards();
-        let weak = Rc::downgrade(&view);
-        glib::timeout_add_local(Duration::from_millis(125), move || {
-            let Some(v) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            v.tick();
-            glib::ControlFlow::Continue
-        });
+        view.schedule_tick();
         view
     }
     fn fail(&self, error: impl std::fmt::Display) {
@@ -1244,6 +1237,8 @@ impl View {
                 } else {
                     self.toggle_activity();
                 }
+            } else if key == constants::_3 {
+                self.show_calendar();
             } else if key == constants::comma {
                 self.show_queue();
                 self.notebook.set_current_page(Some(5));
@@ -1333,6 +1328,27 @@ impl View {
                 }
             });
             actions.pack_start(&done, false, false, 0);
+            let progressing = self.progress_id.get() == Some(id);
+            let progress = icon_button(
+                "go-next-symbolic",
+                if progressing {
+                    "Clear in progress"
+                } else {
+                    "Mark in progress"
+                },
+                if progressing {
+                    "fa-btn"
+                } else {
+                    "fa-btn-ghost"
+                },
+            );
+            let weak = Rc::downgrade(self);
+            progress.connect_clicked(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.mark_progress(if progressing { None } else { Some(id) });
+                }
+            });
+            actions.pack_start(&progress, false, false, 0);
             let edit = icon_button("document-edit-symbolic", "Edit task", "fa-btn-ghost");
             // The pencil sits beside Done; its tooltip and accessible name remain explicit.
             let weak = Rc::downgrade(self);
@@ -2410,6 +2426,7 @@ impl View {
             ("Ctrl+N", "Add task"),
             ("Ctrl+1", "Tasks"),
             ("Ctrl+2", "Activity"),
+            ("Ctrl+3", "Calendar"),
             ("Ctrl+,", "Settings"),
             ("Esc", "Close window / collapse panels"),
         ] {
@@ -2824,6 +2841,11 @@ impl View {
         self.activity.set_tooltip_text(Some(&format!(
             "Activity · {active} active sessions · Ctrl+2"
         )));
+        self.pet_cards.set_visible(self.expanded.get());
+        self.pet.set_visible(!self.no_pet);
+        if !self.expanded.get() {
+            return;
+        }
         let heading = label("Agent activity", "field-label");
         heading.set_margin_start(10);
         heading.set_margin_top(10);
@@ -3237,8 +3259,26 @@ impl View {
         dialog.present();
     }
 
+    fn tick_interval(&self) -> Duration {
+        let animated =
+            !self.no_pet
+                && self.pet.is_visible()
+                && self.prefs.borrow()["animate"] != false
+                && self.animation.borrow().as_ref().is_some_and(|animation| {
+                    animation.sprite.frames.iter().any(|row| row.len() > 1)
+                });
+        Duration::from_millis(if animated { 125 } else { 1000 })
+    }
+    fn schedule_tick(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(self.tick_interval(), move || {
+            if let Some(view) = weak.upgrade() {
+                view.tick();
+                view.schedule_tick();
+            }
+        });
+    }
     fn tick(self: &Rc<Self>) {
-        self.ticks.set(self.ticks.get().wrapping_add(1));
         let mut next = None;
         while let Ok(value) = self.receiver.borrow_mut().try_recv() {
             next = Some(value);
@@ -3303,7 +3343,8 @@ impl View {
                 )));
             }
         }
-        if self.ticks.get().is_multiple_of(8) {
+        if self.last_housekeeping.get().elapsed() >= Duration::from_secs(1) {
+            self.last_housekeeping.set(Instant::now());
             self.guard();
             self.persist();
         }
@@ -3454,15 +3495,6 @@ impl View {
                         "One compact floating window",
                         v.hud == v.pet && v.pet.size().0 <= 460,
                     ),
-                    ("Running cards", v.pet_cards.children().len() >= 2),
-                    (
-                        "BB card has its content",
-                        v.pet_cards
-                            .children()
-                            .iter()
-                            .filter_map(|w| w.downcast_ref::<gtk::Button>())
-                            .any(|b| b.child().is_some_and(|w| w.is::<gtk::Box>())),
-                    ),
                     (
                         "Anchor default is selected",
                         v.animation.borrow().is_some() && !v.import.is_visible(),
@@ -3470,6 +3502,15 @@ impl View {
                 ];
                 checks.push(("Thread tray starts collapsed", !v.pet_cards.is_visible()));
                 v.activity.emit_clicked();
+                checks.push(("Running cards", v.pet_cards.children().len() >= 2));
+                checks.push((
+                    "BB card has its content",
+                    v.pet_cards
+                        .children()
+                        .iter()
+                        .filter_map(|widget| widget.downcast_ref::<gtk::Button>())
+                        .any(|button| button.child().is_some_and(|widget| widget.is::<gtk::Box>())),
+                ));
                 checks.push((
                     "Bell opens thread tray",
                     v.pet_cards.is_visible()
@@ -3534,6 +3575,19 @@ impl View {
                 ));
                 v.tasks_toggle.emit_clicked();
                 settle_layout();
+                checks.push((
+                    "Collapsed Activity does not build hidden rows",
+                    v.pet_cards.children().is_empty(),
+                ));
+                v.navigation_key(
+                    gdk::keys::constants::_3,
+                    gdk::ModifierType::CONTROL_MASK,
+                    false,
+                );
+                checks.push((
+                    "Ctrl+3 opens Calendar",
+                    v.notebook.current_page() == Some(4),
+                ));
                 let closed_height = v.pet.size().1;
                 let _ = v.screenshot(&dir.join("pet-toolbar.png"));
                 checks.push((
@@ -3748,7 +3802,15 @@ impl View {
                     ));
                 }
                 let completing = v.store.borrow().list("today").unwrap()[0].id;
-                v.mark_progress(Some(completing));
+                if let Some(progress) =
+                    quick_button(v.task_preview.upcast_ref(), "Mark in progress")
+                {
+                    progress.emit_clicked();
+                }
+                checks.push((
+                    "Quick progress action pins a task without starting focus",
+                    v.progress_id.get() == Some(completing) && !v.timer.borrow().running,
+                ));
                 if v.tasks_expanded.get() {
                     v.toggle_tasks();
                 }
@@ -3903,12 +3965,21 @@ impl View {
                     eprintln!("Smoke import: {e}");
                     checks.push(("Import/render", false));
                 }
+                let saved_animate = v.prefs.borrow()["animate"].clone();
+                v.prefs.borrow_mut()["animate"] = json!(false);
+                checks.push((
+                    "Static pet uses a one-second UI tick",
+                    v.tick_interval() == Duration::from_secs(1),
+                ));
+                v.prefs.borrow_mut()["animate"] = saved_animate;
                 let selected_package = v.prefs.borrow()["petManifest"].clone();
                 v.show_pet.set_active(false);
                 v.refresh_pet_cards();
                 checks.push((
                     "Pet is optional; controls remain visible",
-                    !v.image.is_visible() && v.pet.is_visible(),
+                    !v.image.is_visible()
+                        && v.pet.is_visible()
+                        && v.tick_interval() == Duration::from_secs(1),
                 ));
                 v.show_pet.set_active(true);
                 checks.push((

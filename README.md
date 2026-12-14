@@ -17,20 +17,20 @@ The companion has two modes, selected in **Settings → Companion mode**:
 - **Focus timer** shows the active task, next step, and Start/Pause controls.
 - **Task list** shows today's tasks with **Done** and edit actions aligned on the right, with no timer or Start focus controls. Switching to this mode pauses the timer and focus reminders.
 
-In Task list mode, choose **Mark in progress** from a task menu to pin its name
+In Task list mode, use the row’s arrow button or **Mark in progress** in its menu to pin its name
 above Anchor. This marker stays visible when the list is collapsed, without a
 timer or mode switch. Complete the task or use **Clear in progress** to remove it.
 
 Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
 
-In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. The list starts collapsed and remembers your choice. The 48-pixel default pet sits above a 340-pixel panel. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
+In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, the list starts collapsed beneath a single-row shortcut toolbar. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
 
 The current date stays visible. **Tasks** opens your task list; **Activity** opens
 BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
 or Calendar in Tasks/More to browse scheduled work. Drag the pet or the grip in its
 header to move the companion; the position is saved across restarts.
 
-Keyboard shortcuts work while Anchor is focused: Ctrl+N for Add task, Ctrl+1 for Tasks, Ctrl+2 for Activity, Ctrl+, for Settings, and Escape to close/collapse. They are also listed in Settings.
+Keyboard shortcuts work while Anchor is focused: Ctrl+N for Add task, Ctrl+1 for Tasks, Ctrl+2 for Activity, Ctrl+3 for Calendar, Ctrl+, for Settings, and Escape to close/collapse. They are also listed in Settings.
 
 New tasks need only a title. Task type, queue, and scheduled date have persistent
 labels; next step, due time, and notes are under **More details**. Future tasks
@@ -85,6 +85,7 @@ focus-anchor --export today  # Markdown: today, week, or all
 
 Pets are optional. Turn **Show pet** off in Settings to keep the compact task
 controls without an avatar; enabling it again restores the selected package.
+Static or hidden pets use a one-second UI tick on Linux; animated packs retain the faster animation tick. Collapsed Activity trays create no hidden rows.
 The default avatar size is 48 pixels. The floating panel remains usable without
 importing or selecting any pet.
 

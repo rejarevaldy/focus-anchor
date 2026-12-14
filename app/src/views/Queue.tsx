@@ -32,7 +32,7 @@ export default function Queue(props: { params: Record<string, string> }) {
     await win.show();
   });
   useEscape(() => void win.close());
-  useNavigationShortcuts({capture:()=>void call("open_window",{kind:"capture",params:{}}),tasks:()=>setTab("today"),activity:()=>setTab("activity"),settings:()=>setTab("settings")});
+  useNavigationShortcuts({capture:()=>void call("open_window",{kind:"capture",params:{}}),tasks:()=>setTab("today"),activity:()=>setTab("activity"),calendar:()=>setTab("calendar"),settings:()=>setTab("settings")});
 
   const quickAdd = async () => {
     if (!title().trim()) return;

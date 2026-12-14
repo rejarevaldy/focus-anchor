@@ -1,51 +1,20 @@
 # Focus Anchor / achor
 
-Lightweight Linux task companion, written in Rust with GTK 3 and SQLite. Keeps the
-Focus Anchor task workflow, with a compact floating HUD, optional imported pet, and
-BB, Codex, and Claude activity cards.
-
-The native Linux interface follows the upstream slate palette and
-compact task hierarchy. The floating controls share one window with the pet;
-secondary task actions live in menus instead of an always-visible toolbar.
-Reference palette: [upstream main GTK styles](https://github.com/siluthfi/focus-anchor/blob/main/focus_anchor/styles.py).
-Reference interaction: [Pets controls](https://learn.chatgpt.com/docs/pets).
+Lightweight task and focus app written in Rust, with native GTK on Linux and Tauri on Windows. Keeps Focus Anchor's tasks, calendar, focus timer, distraction monitoring, and BB/Codex/Claude activity.
 
 ## Task management
 
-The companion has two modes, selected in **Settings → Companion mode**:
+The floating panel has one small header: Anchor, date, Add task, Tasks, and More. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
 
-- **Focus timer** shows the active task, next step, and Start/Pause controls.
-- **Task list** shows today's tasks with **Done** and edit actions aligned on the right, with no timer or Start focus controls. Switching to this mode pauses the timer and focus reminders.
+- **Tasks** opens or collapses up to three task rows. Done and Edit stay beside each title; More contains the remaining task actions. All tasks opens the full manager.
+- **More** opens All tasks, Activity, Calendar, or Settings. Working status stays visible while agents are active; click it for the active-agent tray.
+- **More → Mark in progress** on a task pins its name without starting a timer. Done clears that marker.
 
-In Task list mode, choose **More → Mark in progress** on the task to pin its name
-above Anchor. This marker stays visible when the list is collapsed, without a
-timer or mode switch. Complete the task or use **Clear in progress** to remove it.
+Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has no Play or timer controls; Focus timer retains Start/Pause, detour monitoring, snooze, and return to work. Capture does not ask for a mode.
 
-Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
+Shortcuts while Anchor is focused: Ctrl+N Add task, Ctrl+1 Tasks, Ctrl+2 Activity, Ctrl+3 Calendar, Ctrl+, Settings, Escape collapse/close.
 
-In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. The avatar sits beside the status and controls inside the same header, with no empty row above. Controls and opened trays share one panel; opening Activity replaces the summary instead of repeating it. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
-
-The current date stays visible. **Tasks** opens your task list; **Activity** opens
-BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
-or Calendar in Tasks/More to browse scheduled work. Drag the pet, its toolbar grip, or the full Anchor header to move the companion, including when no pet is enabled. The position is saved across restarts.
-
-Keyboard shortcuts work while Anchor is focused: Ctrl+N for Add task, Ctrl+1 for Tasks, Ctrl+2 for Activity, Ctrl+3 for Calendar, Ctrl+, for Settings, and Escape to close/collapse. They are also listed in Settings.
-
-New tasks need only a title. Task type, queue, and scheduled date have persistent
-labels; next step, due time, and notes are under **More details**. Future tasks
-are saved in Inbox and appear on the calendar. Completed tasks appear on their
-completion date.
-
-- Always-on-top task HUD, next step, Start/Pause timer, and quick capture.
-- Today, Inbox, and completed tasks; focus, reorder, edit, and move tasks.
-- Sela interruptions restore the previous task when the interruption is done.
-- Descriptions, subtasks, completion notes, and Markdown exports (today/week/all).
-- Link BB threads to tasks and open them using the local `bb` CLI.
-- Configurable WIP limit and X11 detour guard with Return to Work.
-
-The existing SQLite database stays at `~/.local/share/focus-anchor/data.db`.
-Legacy schemas are backed up beside the database before adding missing columns.
-No Python interpreter or Python modules are used by the application.
+New tasks need only a title. Optional details and image attachments can be added later. Existing task databases, subtasks, linked threads, notes, calendar dates, and exports are preserved. Legacy pet packages are left untouched but no longer rendered by the app.
 
 ## Install a release
 
@@ -71,10 +40,9 @@ focus-anchor                 # HUD and companion controls
 focus-anchor --queue         # Today / Inbox / Done / Activity / Calendar / Settings
 focus-anchor --capture       # Quick capture
 focus-anchor --sela          # Urgent interruption
-focus-anchor --pets          # Import or select a pet
 focus-anchor --agents        # Agent sessions
 focus-anchor --calendar      # Tasks by date
-focus-anchor --no-pet        # Task manager only
+focus-anchor --no-pet        # Full task manager (legacy CLI alias)
 focus-anchor --status        # Current task
 focus-anchor --week          # Completed tasks this week
 focus-anchor --export today  # Markdown: today, week, or all
@@ -84,54 +52,12 @@ focus-anchor --export today  # Markdown: today, week, or all
 
 Use **Add image** in New task or Edit task, or paste a screenshot with **Ctrl+V** while the editor is focused. PNG, JPEG, and WebP are supported, up to six images of 10 MB each. Click a thumbnail to view it and use Remove to discard it. Images are saved with the task; Cancel leaves the saved attachments unchanged. Images stay in the SQLite database and its backups, without external file paths to maintain.
 
-## Pets
-
-Pets are optional. Turn **Show pet** off in Settings to keep the compact task
-controls without an avatar; enabling it again restores the selected package.
-Static or hidden pets use a one-second UI tick on Linux; animated packs retain the faster animation tick. Collapsed Activity trays create no hidden rows.
-The default avatar size is 48 pixels. The floating panel remains usable without
-importing or selecting any pet.
-
-The picker includes Default (the existing Anchor app icon), None (controls only), and local packages. Existing selections are preserved. Choose a local package
-in Settings, or import a folder, `pet.json`, or ZIP. Import copies the manifest
-and spritesheet into the local library, so the source folder can be moved later.
-
-Supported local packages:
-
-- Codex v1/v2: `displayName` (or `name`), `spritesheetPath`, and
-  `spriteVersionNumber`; 8×9 or 8×11 spritesheet grids.
-- [Claude Pet](https://github.com/daghlny/claude-pet): `name`, `slug`,
-  `spritesheet`, and optional `grid`; the 9×8 Claude layout is normalized into
-  the same animation states. Claude tools using the Codex format work too.
-
-Pet animations follow live task and agent activity: idle, working, waiting for
-input, reviewing, failed, and a brief completion reaction. Pausing a timer does
-not count as completion. The pet greets on startup and uses left/right movement
-poses while being dragged. Both desktops share the Rust state rules; frames are
-cached, and a missing pose falls back to visible idle frames. A static package
-such as the Anchor logo remains static. Row meanings and timing follow the
-[Codex animation contract](https://github.com/openai/skills/blob/main/skills/.curated/hatch-pet/references/animation-rows.md).
-
-PNG and WebP spritesheets are supported. Other formats such as Shimeji packs
-are not handled by this importer.
-
-The chooser discovers packages in `~/.codex/pets`, `~/.claude-pet/pets`,
-`~/.codepet/pets`, and `~/.claude/pets`, plus the imported library.
-`CODEX_HOME` and `CLAUDE_PET_HOME` override the corresponding directories.
-Transparent frames are skipped, decoded frames are cached, and unchanged cards
-are retained to avoid blank-frame and refresh flicker.
-
-```sh
-achor --list-pets
-achor --import-pet /path/to/pet.zip
-```
-
 ## Agent activity
 
 The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to three active agent rows with provider
 icons, state, and the latest public action. Click again to collapse, or choose
 View all for the searchable Activity tab. Hovering does not open or resize it.
-Live work takes priority over historical errors in the shared pet animation state. Labels and controls in the native Linux app use English.
+Labels and controls in the native Linux app use English.
 
 - **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its
   `hostName` and `statePath` settings to write the desktop cache (default
@@ -177,6 +103,6 @@ bash tests/release.sh
 ```
 
 The UI check uses an isolated database/configuration and generated test sprites;
-it does not select a pet or modify tasks in your normal profile. It saves a JSON
+it does not modify tasks in your normal profile. It saves a JSON
 report and screenshots. The CI runs the checks, builds a Linux x86_64 bundle,
 and publishes checksummed assets only on `v*` tags.

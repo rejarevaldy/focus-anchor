@@ -156,3 +156,10 @@ button.fa-btn-primary:active { background-color: #c9c9cf; }
 .companion-panel .pet-stack-card { padding: 7px 10px; }
 
 .companion-panel.pet-only { background-color: transparent; border: 0; }
+
+.companion-head { padding: 3px 6px; }
+.companion-panel .hud-shell { padding: 0; }
+.companion-panel .hud-shell button { padding: 3px 5px; }
+.companion-panel .compact-task { padding: 6px 8px; }
+.companion-panel .pet-stack-card { padding: 6px 8px; }
+.companion-panel .live-agent { padding: 2px 0; }

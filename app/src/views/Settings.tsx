@@ -77,7 +77,7 @@ export default function Settings() {
     <div class="scroll grow col" style={{ gap: "12px", "padding-right": "8px", "padding-bottom": "20px" }}>
       <Show when={view()}>
         <Section title="Companion">
-          <label class="k" for="companion-mode">Companion mode</label>
+          <label class="k" for="companion-mode">Mode</label>
           <div class="col">
             <select id="companion-mode" class="select" value={get("companion_mode")||"focus"} onChange={async event=>{await call("save_settings",{values:{companion_mode:event.currentTarget.value}});await refetch();setStatus("Mode updated");}}>
               <option value="focus">Focus timer</option><option value="tasks">Task list</option>
@@ -109,15 +109,12 @@ export default function Settings() {
 
         </Show>
         <Section title="Panel">
-          <label class="k" for="panel-width">Panel width</label><div class="col"><input id="panel-width" class="input num" type="number" min="280" max="440" step="20" value={get("companion_width")||"340"} onChange={async event=>{const width=String(Math.max(280,Math.min(440,Number(event.currentTarget.value)||340)));await call("save_settings",{values:{companion_width:width}});await refetch();setStatus("Panel width updated");}}/><span class="faint">280–440 pixels. Changes apply immediately.</span></div>
+          <label class="k" for="panel-width">Panel width</label><div class="col"><input id="panel-width" class="input num" type="number" min="280" max="440" step="20" value={get("companion_width")||"320"} onChange={async event=>{const width=String(Math.max(280,Math.min(440,Number(event.currentTarget.value)||320)));await call("save_settings",{values:{companion_width:width}});await refetch();setStatus("Panel width updated");}}/><span class="faint">280–440 pixels. Changes apply immediately.</span></div>
         </Section>
         <Section title="Keyboard shortcuts"><span class="faint full">While Anchor is focused</span>{NAVIGATION_SHORTCUTS.map(([key,action])=><><span class="k">{action}</span><kbd>{key}</kbd></>)}</Section>
-        <Section title={t("settings.section_companion")}>
-          <Check k="pet_enabled" label="Show pet" />
-          <span class="faint full">Task management works with or without a pet.</span>
+        <Section title="Activity">
           <Check k="bb_monitor_enabled" label={t("settings.bb_enabled")} />
-          <label class="k">{t("settings.pet")}</label>
-          <div class="row"><Btn label="Choose pet…" onClick={()=>void call("open_window",{kind:"pets",params:{}})}/><Btn label="Connect Claude" variant="ghost" onClick={()=>void call<boolean>("setup_claude_hooks").then(connected=>{if(connected)setStatus("Claude connected. Start a new session to see activity.");}).catch(error=>setStatus(String(error)))}/></div>
+          <div class="full"><Btn label="Connect Claude" variant="ghost" onClick={()=>void call<boolean>("setup_claude_hooks").then(connected=>{if(connected)setStatus("Claude connected. Start a new session to see activity.");}).catch(error=>setStatus(String(error)))}/></div>
         </Section>
 
         <Section title={t("settings.section_general")}>

@@ -11,7 +11,6 @@ import { Step, Timebox, Notes, EditTask } from "./views/Dialogs";
 import { Subtasks, Threads } from "./views/Lists";
 import Overlay from "./views/Overlay";
 import Pet from "./views/Pet";
-import Pets from "./views/Pets";
 import Activity from "./views/Activity";
 import Calendar from "./views/Calendar";
 
@@ -27,7 +26,7 @@ const VIEWS: Record<string, Component<{ params: Record<string, string> }>> = {
   threads: Threads,
   overlay: Overlay,
   pet: Pet,
-  pets: Pets,
+  pets: Queue,
   activity: Activity,
   calendar: Calendar,
 };

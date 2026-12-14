@@ -1,5 +1,7 @@
 use crate::store::Result;
-pub use focus_anchor_core::petpacks::{Pet, default_pet, discover, read_manifest};
+#[cfg(test)]
+use focus_anchor_core::petpacks::read_manifest;
+pub use focus_anchor_core::petpacks::{Pet, default_pet, discover};
 use gtk::gdk_pixbuf::{InterpType, Pixbuf};
 use std::path::Path;
 pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
@@ -9,8 +11,6 @@ pub fn import(source: &Path, destination: &Path) -> Result<Pet> {
 }
 pub struct Sprite {
     pub frames: Vec<Vec<Pixbuf>>,
-    pub width: i32,
-    pub height: i32,
 }
 fn visible(pixbuf: &Pixbuf) -> bool {
     if !pixbuf.has_alpha() {
@@ -61,11 +61,7 @@ impl Sprite {
                 .map(|row| frames[row].clone())
                 .collect();
         }
-        Ok(Self {
-            frames,
-            width,
-            height,
-        })
+        Ok(Self { frames })
     }
     pub fn frame_count(&self, row: usize) -> usize {
         self.frames

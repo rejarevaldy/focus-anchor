@@ -171,7 +171,6 @@ pub struct View {
     shell: gtk::Box,
     heading: gtk::Box,
     actions: gtk::Box,
-    drag_grip: gtk::EventBox,
     controls_open: Cell<bool>,
     live_status: gtk::Box,
     compact_date: gtk::Label,
@@ -216,6 +215,8 @@ impl View {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({"size":48,"animate":true}));
+        prefs["showPet"] = json!(false);
+        prefs["petMode"] = json!("none");
         if prefs["petMode"] != "none"
             && prefs["petManifest"].as_str().is_none()
             && let Ok(default) = pets::default_pet()
@@ -260,7 +261,7 @@ impl View {
         let header_content = gtk::Box::new(Horizontal, 8);
         header_content.pack_start(&label("Anchor", "hud-title"), true, true, 0);
         let date_label = label(
-            &chrono::Local::now().format("%a, %d %b").to_string(),
+            &chrono::Local::now().format("%d %b").to_string(),
             "hud-step",
         );
         date_label.set_halign(gtk::Align::End);
@@ -403,7 +404,7 @@ impl View {
         }
         let root = gtk::Box::new(Vertical, 3);
         root.set_size_request(
-            prefs["width"].as_i64().unwrap_or(340).clamp(280, 440) as i32,
+            prefs["width"].as_i64().unwrap_or(320).clamp(280, 440) as i32,
             -1,
         );
         pet.add(&root);
@@ -528,11 +529,7 @@ impl View {
         overlay_box.pack_end(&overlay_actions, false, false, 0);
         let minutes = store.number("timebox_minutes", 25);
         let show_pet = gtk::CheckButton::with_label("Show pet");
-        show_pet.set_active(
-            prefs["showPet"]
-                .as_bool()
-                .unwrap_or(store.setting("pet_enabled") != "0" && prefs["petMode"] != "none"),
-        );
+        show_pet.set_active(false);
         let tasks_expanded = prefs["tasksExpanded"] == true;
         let view = Rc::new(Self {
             app: app.clone(),
@@ -561,7 +558,6 @@ impl View {
             shell: shell.clone(),
             heading: mode_bar.clone(),
             actions: actions.clone(),
-            drag_grip: drag_grip.clone(),
             controls_open: Cell::new(false),
             live_status,
             compact_date: compact_date.clone(),
@@ -695,14 +691,13 @@ impl View {
             ("Switch task", 2),
             ("Subtasks", 3),
             ("Linked BB threads", 4),
-            ("Add task", 5),
-            ("Choose or import pet", 6),
+            ("All tasks", 10),
             ("Activity", 7),
             ("Calendar", 8),
             ("Settings", 9),
         ] {
             let item = gtk::MenuItem::with_label(text);
-            if op <= 2 {
+            if op <= 4 {
                 class(&item, "focus-only");
             }
             let weak = Rc::downgrade(&view);
@@ -716,6 +711,7 @@ impl View {
                         4 => v.active_links(),
                         5 => v.capture(),
                         6 => v.choose_pet(),
+                        10 => v.show_queue(),
                         8 => v.show_calendar(),
                         9 => {
                             v.show_queue();
@@ -1158,86 +1154,45 @@ impl View {
         self.update_timer_label();
     }
     fn compact_pet(&self) -> bool {
-        self.show_pet.is_active() && self.animation.borrow().is_some() && !self.is_focus_mode()
+        false
     }
     fn sync_companion_layout(&self) {
-        let compact = self.compact_pet();
-        if compact && !self.shell.style_context().has_class("pet-controls") {
-            self.controls_open.set(false);
-            self.tasks_expanded.set(false);
-            self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
-            self.task_preview.hide();
-            self.expanded.set(false);
-            self.pet_cards.hide();
-        }
-        self.pet_slot
-            .set_visible(self.show_pet.is_active() && self.animation.borrow().is_some());
+        self.pet_slot.hide();
+        self.image.hide();
+        self.head_content.show();
         self.shell.set_no_show_all(true);
-        self.shell.set_visible(!compact || self.controls_open.get());
-        let grip_parent = if compact {
-            &self.actions
-        } else {
-            &self.heading
-        };
-        if self.drag_grip.parent().as_ref() != Some(grip_parent.upcast_ref()) {
-            if let Some(parent) = self
-                .drag_grip
-                .parent()
-                .and_then(|widget| widget.downcast::<gtk::Box>().ok())
-            {
-                parent.remove(&self.drag_grip);
-            }
-            grip_parent.pack_start(&self.drag_grip, false, false, 0);
-            grip_parent.reorder_child(&self.drag_grip, 0);
-            self.drag_grip.show_all();
-        }
-        if compact {
-            for (index, widget) in [
-                self.drag_grip.upcast_ref::<gtk::Widget>(),
-                self.compact_date.upcast_ref(),
-                self.add_task.upcast_ref(),
-                self.tasks_toggle.upcast_ref(),
-                self.activity.upcast_ref(),
-                self.settings_shortcut.upcast_ref(),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.actions.reorder_child(widget, index as i32);
-            }
-        }
+        self.shell.show();
         self.heading.set_no_show_all(true);
+        self.heading.show();
+        self.actions.set_no_show_all(true);
+        self.actions.hide();
+        self.compact_date.hide();
+        self.settings_shortcut.hide();
+        self.add_task.set_label("");
+        for button in [&self.tasks_toggle, &self.add_task] {
+            if button.parent().as_ref() != Some(self.heading.upcast_ref()) {
+                if let Some(parent) = button
+                    .parent()
+                    .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+                {
+                    parent.remove(button);
+                }
+                self.heading.pack_end(button, false, false, 0);
+            }
+        }
         for child in self.heading.children() {
             child.show_all();
         }
-        self.heading.set_visible(!compact);
-        self.compact_date.set_visible(compact);
-        self.settings_shortcut.set_visible(compact);
-        self.add_task
-            .set_label(if compact { "" } else { "Add task" });
-        self.shell.set_halign(gtk::Align::Fill);
-        if compact {
-            class(&self.shell, "pet-controls");
-            class(&self.task_preview, "thread-list");
-        } else {
-            self.shell.style_context().remove_class("pet-controls");
-            self.task_preview
-                .style_context()
-                .remove_class("thread-list");
-        }
-        let parent = if compact { &self.panel } else { &self.shell };
-        if self.task_preview.parent().as_ref() != Some(parent.upcast_ref()) {
-            if let Some(old) = self
+        if self.task_preview.parent().as_ref() != Some(self.panel.upcast_ref()) {
+            if let Some(parent) = self
                 .task_preview
                 .parent()
                 .and_then(|widget| widget.downcast::<gtk::Box>().ok())
             {
-                old.remove(&self.task_preview);
+                parent.remove(&self.task_preview);
             }
-            parent.pack_start(&self.task_preview, false, false, 0);
-            if compact {
-                parent.reorder_child(&self.task_preview, 1);
-            }
+            self.panel.pack_start(&self.task_preview, false, false, 0);
+            self.panel.reorder_child(&self.task_preview, 1);
         }
         self.pet.resize(1, 1);
     }
@@ -2372,19 +2327,12 @@ impl View {
     fn settings(self: &Rc<Self>) {
         let page = gtk::Box::new(Vertical, 10);
         page.set_border_width(16);
-        page.pack_start(&form_field("Companion mode", &self.mode, Some("Focus timer for timed work; Task list for tasks without a timer. Applies immediately.")), false, false, 0);
-        page.pack_start(&self.show_pet, false, false, 0);
-        page.pack_start(
-            &label("Task management works with or without a pet.", "field-hint"),
-            false,
-            false,
-            0,
-        );
+        page.pack_start(&form_field("Mode", &self.mode, Some("Focus timer for timed work; Task list for tasks without a timer. Applies immediately.")), false, false, 0);
         let width = gtk::SpinButton::with_range(280.0, 440.0, 20.0);
         width.set_value(
             self.prefs.borrow()["width"]
                 .as_i64()
-                .unwrap_or(340)
+                .unwrap_or(320)
                 .clamp(280, 440) as f64,
         );
         let weak = Rc::downgrade(self);
@@ -2407,41 +2355,6 @@ impl View {
             false,
             0,
         );
-        let pet_size = gtk::ComboBoxText::new();
-        for (id, name) in [("48", "Small"), ("64", "Medium"), ("80", "Large")] {
-            pet_size.append(Some(id), name);
-        }
-        let size = self.prefs.borrow()["size"].as_i64().unwrap_or(48);
-        pet_size.set_active_id(Some(if size <= 48 {
-            "48"
-        } else if size <= 64 {
-            "64"
-        } else {
-            "80"
-        }));
-        let weak = Rc::downgrade(self);
-        pet_size.connect_changed(move |size| {
-            if let Some(v) = weak.upgrade() {
-                v.prefs.borrow_mut()["size"] = json!(
-                    size.active_id()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(48)
-                );
-                v.load_saved_pet();
-                v.persist();
-            }
-        });
-        page.pack_start(&form_field("Pet size", &pet_size, None), false, false, 0);
-        let animate = gtk::CheckButton::with_label("Animate pet");
-        animate.set_active(self.prefs.borrow()["animate"] != false);
-        let weak = Rc::downgrade(self);
-        animate.connect_toggled(move |button| {
-            if let Some(v) = weak.upgrade() {
-                v.prefs.borrow_mut()["animate"] = json!(button.is_active());
-                v.persist();
-            }
-        });
-        page.pack_start(&animate, false, false, 0);
         let focus_fields = gtk::Box::new(Vertical, 10);
         page.pack_start(&focus_fields, false, false, 0);
         let mut fields = vec![];
@@ -2508,14 +2421,6 @@ impl View {
         self.mode.connect_changed(move |mode| {
             focus_fields.set_visible(mode.active_id().as_deref() != Some("tasks"))
         });
-        let pet = button("Choose or import pet", "fa-btn");
-        let weak = Rc::downgrade(self);
-        pet.connect_clicked(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.choose_pet();
-            }
-        });
-        page.pack_start(&pet, false, false, 0);
         let claude = button("Connect Claude activity", "fa-btn");
         let weak = Rc::downgrade(self);
         claude.connect_clicked(move |_|{if let Some(v)=weak.upgrade()&& v.confirm("Add Focus Anchor status hooks to Claude? Existing settings will be preserved and backed up."){match std::env::current_exe().map_err(|e|e.into()).and_then(|exe|hooks::install(&hooks::default_settings(),&exe)){Ok(_)=>v.banner.set_text("Claude hooks installed. Start a new session to see activity."),Err(e)=>v.fail(e)}}});
@@ -2558,43 +2463,10 @@ impl View {
             .append_page(&scroll(&page), Some(&gtk::Label::new(Some("Settings"))));
     }
     fn load_saved_pet(&self) {
-        if !self.show_pet.is_active() {
-            *self.animation.borrow_mut() = None;
-            self.image.hide();
-            self.import.hide();
-            self.sync_companion_layout();
-            return;
-        }
-        let path = self.prefs.borrow()["petManifest"]
-            .as_str()
-            .map(PathBuf::from);
-        if let Some(path) = path {
-            match pets::read_manifest(&path, "Selected").and_then(|pet| {
-                let sprite = Sprite::load(
-                    &pet,
-                    self.prefs.borrow()["size"].as_i64().unwrap_or(48) as i32,
-                )?;
-                Ok((pet, sprite))
-            }) {
-                Ok((pet, sprite)) => {
-                    self.image.set_tooltip_text(Some(&format!(
-                        "{} · drag to move · right-click for settings",
-                        pet.name
-                    )));
-                    self.image.set_size_request(sprite.width, sprite.height);
-                    self.image.set_from_pixbuf(Some(sprite.frame(0, 0)));
-                    *self.animation.borrow_mut() = Some(Animation {
-                        sprite,
-                        index: 0,
-                        last_row: 0,
-                        last_frame: Instant::now(),
-                    });
-                }
-                Err(e) => self.fail(e),
-            }
-        }
-        self.image.set_visible(self.animation.borrow().is_some());
-        self.import.set_visible(self.animation.borrow().is_none());
+        *self.animation.borrow_mut() = None;
+        self.image.hide();
+        self.pet_slot.hide();
+        self.import.hide();
         self.sync_companion_layout();
     }
     fn pet_tile(pet: Option<&pets::Pet>) -> gtk::Box {
@@ -2901,7 +2773,6 @@ impl View {
             ("Tasks", 1),
             ("Calendar", 2),
             ("Activity", 3),
-            ("Choose pet…", 4),
             ("Settings", 5),
             ("Quit Anchor", 6),
         ] {
@@ -3018,30 +2889,6 @@ impl View {
                 || self.task_preview.get_visible()
                 || self.expanded.get(),
         );
-        let pet_only = self.compact_pet()
-            && !self.shell.get_visible()
-            && !self.live_status.get_visible()
-            && !self.progress_marker.get_visible()
-            && !self.task_preview.get_visible()
-            && !self.expanded.get();
-        self.head_content.set_visible(!pet_only);
-        let width = if pet_only {
-            self.image.width_request().max(1) + 12
-        } else {
-            self.prefs.borrow()["width"]
-                .as_i64()
-                .unwrap_or(340)
-                .clamp(280, 440) as i32
-        };
-        if self.companion.width_request() != width {
-            self.companion.set_size_request(width, -1);
-            self.pet.resize(1, 1);
-        }
-        if pet_only {
-            class(&self.panel, "pet-only");
-        } else {
-            self.panel.style_context().remove_class("pet-only");
-        }
         self.pet.set_visible(!self.no_pet);
         if !self.expanded.get() {
             return;
@@ -3166,7 +3013,7 @@ impl View {
         self.agents_box.show_all();
     }
     fn update_timer_label(&self) {
-        let date = chrono::Local::now().format("%a, %d %b").to_string();
+        let date = chrono::Local::now().format("%d %b").to_string();
         let compact_date = chrono::Local::now().format("%d %b").to_string();
         if self.compact_date.text().as_str() != compact_date {
             self.compact_date.set_text(&compact_date);
@@ -3608,7 +3455,10 @@ impl View {
             "CALENDAR" => self.show_calendar(),
             "CAPTURE" => self.capture(),
             "SELA" => self.interrupt(),
-            "PETS" => self.choose_pet(),
+            "PETS" => {
+                self.show_queue();
+                self.notebook.set_current_page(Some(5));
+            }
             "AGENTS" => {
                 self.show_queue();
                 self.notebook.set_current_page(Some(3));
@@ -3689,18 +3539,12 @@ impl View {
                     ),
                     ("BB, Codex, and Claude icons", crate::icons::available()),
                     (
-                        "Default pet renders",
-                        pets::default_pet()
-                            .and_then(|pet| Sprite::load(&pet, 72))
-                            .is_ok(),
-                    ),
-                    (
                         "One compact floating window",
                         v.hud == v.pet && v.pet.size().0 <= 460,
                     ),
                     (
-                        "Anchor default is selected",
-                        v.animation.borrow().is_some() && !v.import.is_visible(),
+                        "No pet is rendered",
+                        v.animation.borrow().is_none() && !v.pet_slot.is_visible(),
                     ),
                 ];
                 checks.push((
@@ -3757,42 +3601,12 @@ impl View {
                 v.tasks_expanded.set(true);
                 v.mode.set_active_id(Some("tasks"));
                 checks.push((
-                    "Pet task mode starts with collapsed trays",
-                    !v.tasks_expanded.get() && !v.expanded.get(),
+                    "Task mode uses one header without an action row",
+                    v.heading.is_visible() && !v.actions.is_visible(),
                 ));
-                checks.push(("Pet controls start hidden", !v.shell.is_visible()));
-                v.toggle_pet_controls();
-                checks.push(("Pet click opens its controls", v.shell.is_visible()));
-                v.toggle_pet_controls();
-                checks.push((
-                    "Pet click collapses controls without hiding Working",
-                    !v.shell.is_visible() && v.live_status.is_visible(),
-                ));
-                settle_layout();
-                checks.push((
-                    "Pet sits beside the summary without an empty top row",
-                    v.pet.size().1 <= v.image.allocated_height() + 16,
-                ));
-                let saved_live = v.sessions.borrow().clone();
-                v.sessions.borrow_mut().clear();
-                v.refresh_pet_cards();
-                settle_layout();
-                checks.push((
-                    "Idle pet has no wide empty panel",
-                    v.pet.size().0 <= v.image.allocated_width() + 20,
-                ));
-                *v.sessions.borrow_mut() = saved_live;
-                v.refresh_pet_cards();
-                settle_layout();
-                let quiet_width = v.pet.size().0;
-                let _ = v.screenshot(&dir.join("pet-quiet.png"));
-                v.activity.emit_clicked();
-                settle_activity_capture(&v, &dir);
-                checks.push((
-                    "Opening companion controls keeps the same width",
-                    v.pet.size().0 == quiet_width,
-                ));
-                v.activity.emit_clicked();
+                if v.tasks_expanded.get() {
+                    v.tasks_expanded.set(false);
+                }
                 v.tasks_toggle.emit_clicked();
                 checks.push((
                     "Task list mode pauses focus and shows tasks",
@@ -3813,11 +3627,11 @@ impl View {
                 settle_layout();
                 let open_height = v.pet.size().1;
                 checks.push((
-                    "Pet task mode uses a toolbar without the full header",
-                    !v.heading.is_visible() && v.shell.allocated_height() < 50,
+                    "Task-only header remains compact",
+                    v.heading.is_visible() && v.shell.allocated_height() < 45,
                 ));
                 checks.push((
-                    "Pet task list opens outside the toolbar",
+                    "Task list opens below the header",
                     v.task_preview.parent().as_ref() == Some(v.panel.upcast_ref()),
                 ));
                 v.tasks_toggle.emit_clicked();
@@ -4012,7 +3826,9 @@ impl View {
                     v.timer.borrow().active == before,
                 ));
                 v.mode.set_active_id(Some("tasks"));
-                v.tasks_toggle.emit_clicked();
+                if !v.tasks_expanded.get() {
+                    v.tasks_toggle.emit_clicked();
+                }
                 fn quick_button(widget: &gtk::Widget, name: &str) -> Option<gtk::Button> {
                     if let Some(button) = widget.downcast_ref::<gtk::Button>()
                         && (button.label().as_deref() == Some(name)
@@ -4164,64 +3980,6 @@ impl View {
                         && v.store.borrow().setting("task_in_progress").is_empty(),
                 ));
                 v.mode.set_active_id(Some("focus"));
-                let picker_path = dir.join("picker.png");
-                let picker_check = Rc::new(Cell::new(false));
-                let picker_result = picker_check.clone();
-                glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                    fn flow(widget: &gtk::Widget) -> Option<gtk::FlowBox> {
-                        if let Some(found) = widget.downcast_ref::<gtk::FlowBox>() {
-                            return Some(found.clone());
-                        }
-                        widget
-                            .downcast_ref::<gtk::Container>()
-                            .and_then(|container| container.children().iter().find_map(flow))
-                    }
-                    for window in gtk::Window::list_toplevels() {
-                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
-                            && dialog.title().as_deref() == Some("Choose pet")
-                        {
-                            if let Some(grid) = flow(dialog.upcast_ref()) {
-                                picker_result.set(grid.children().len() >= 2);
-                                for child in grid.children() {
-                                    if let Ok(child) = child.downcast::<gtk::FlowBoxChild>()
-                                        && child
-                                            .tooltip_text()
-                                            .is_some_and(|text| text.contains("Default"))
-                                    {
-                                        grid.select_child(&child);
-                                    }
-                                }
-                            }
-                            let picker = dialog.clone();
-                            let image_path = picker_path.clone();
-                            glib::timeout_add_local_once(Duration::from_millis(200), move || {
-                                let _ = capture_widget(&picker, &image_path);
-                                picker.response(gtk::ResponseType::Cancel);
-                            });
-                        }
-                    }
-                });
-                v.choose_pet();
-                checks.push((
-                    "Preview gallery includes Default and None",
-                    picker_check.get(),
-                ));
-                checks.push((
-                    "Cancel preserves pet selection",
-                    v.animation.borrow().is_some(),
-                ));
-                let dark_picker = gtk::gdk_pixbuf::Pixbuf::from_file(dir.join("picker.png"))
-                    .ok()
-                    .is_some_and(|image| {
-                        image
-                            .read_pixel_bytes()
-                            .as_ref()
-                            .iter()
-                            .take(3)
-                            .all(|value| *value < 64)
-                    });
-                checks.push(("Picker uses the app theme", dark_picker));
-                checks.push(("Edit, subtasks, links, notes, and pet dialogs", true));
                 v.search.set_text("BB running");
                 v.search.emit_by_name::<()>("search-changed", &[]);
                 checks.push((
@@ -4235,149 +3993,12 @@ impl View {
                 checks.push(("Focus reminder opens", v.overlay.is_visible()));
                 v.snooze_button.emit_clicked();
                 checks.push(("Focus reminder can snooze", !v.overlay.is_visible()));
-                let imported = (|| -> Result<()> {
-                    let folder = dir.join("source-pet");
-                    fs::create_dir_all(&folder)?;
-                    let (width, height) = (192usize, 234usize);
-                    let mut pixels = vec![0u8; width * height * 4];
-                    for row in 0..9 {
-                        for column in [0usize, 2, 4, 6] {
-                            for y in 6..22 {
-                                for x in 6..19 {
-                                    let at = ((row * 26 + y) * width + column * 24 + x) * 4;
-                                    pixels[at] = 80;
-                                    pixels[at + 1] = 140;
-                                    pixels[at + 2] = 180;
-                                    pixels[at + 3] = 255;
-                                }
-                            }
-                        }
-                    }
-                    let sheet = gtk::gdk_pixbuf::Pixbuf::from_mut_slice(
-                        pixels,
-                        gtk::gdk_pixbuf::Colorspace::Rgb,
-                        true,
-                        8,
-                        width as i32,
-                        height as i32,
-                        (width * 4) as i32,
-                    );
-                    sheet.savev(folder.join("sprite.png"), "png", &[])?;
-                    fs::write(folder.join("pet.json"),json!({"id":"fixture","displayName":"Imported test pet","spriteVersionNumber":1,"spritesheetPath":"sprite.png"}).to_string())?;
-                    let pet = pets::import(&folder, &dir.join("library"))?;
-                    let sprite = Sprite::load(&pet, 72)?;
-                    checks.push((
-                        "Transparent frames filtered",
-                        sprite.frames.iter().all(|frames| frames.len() == 4),
-                    ));
-                    for i in 0..64 {
-                        let frame = sprite.frame(i % 9, i);
-                        v.image.set_from_pixbuf(Some(frame));
-                        if v.image.pixbuf().is_none() {
-                            return Err("Animation cleared image".into());
-                        }
-                    }
-                    v.prefs.borrow_mut()["petManifest"] = json!(pet.manifest);
-                    v.load_saved_pet();
-                    checks.push((
-                        "Imported pet selected",
-                        v.animation.borrow().is_some()
-                            && v.image.is_visible()
-                            && !v.import.is_visible(),
-                    ));
-                    Ok(())
-                })();
-                if let Err(e) = imported {
-                    eprintln!("Smoke import: {e}");
-                    checks.push(("Import/render", false));
-                }
-                let saved_animate = v.prefs.borrow()["animate"].clone();
-                v.prefs.borrow_mut()["animate"] = json!(false);
-                checks.push((
-                    "Static pet uses a one-second UI tick",
-                    v.tick_interval() == Duration::from_secs(1),
-                ));
-                v.prefs.borrow_mut()["animate"] = saved_animate;
-                let selected_package = v.prefs.borrow()["petManifest"].clone();
-                v.show_pet.set_active(false);
-                v.refresh_pet_cards();
-                checks.push((
-                    "Pet is optional; controls remain visible",
-                    !v.image.is_visible()
-                        && v.shell.is_visible()
-                        && v.heading.is_visible()
-                        && v.pet.is_visible()
-                        && v.tick_interval() == Duration::from_secs(1),
-                ));
-                v.show_pet.set_active(true);
-                checks.push((
-                    "Re-enabling pet preserves its package",
-                    v.image.is_visible() && v.prefs.borrow()["petManifest"] == selected_package,
-                ));
-                let saved_sessions = v.sessions.borrow().clone();
-                let saved_running = v.timer.borrow().running;
-                for (name, status, action, manual, row) in [
-                    ("Pet works during manual focus", "idle", "", true, 7),
-                    (
-                        "Pet works during agent activity",
-                        "running",
-                        "Read",
-                        false,
-                        7,
-                    ),
-                    ("Pet waits for input", "waiting", "", false, 6),
-                    ("Pet shows failed activity", "error", "", false, 5),
-                    (
-                        "Pet reviews test results",
-                        "running",
-                        "Running tests",
-                        false,
-                        8,
-                    ),
-                ] {
-                    *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
-                    *v.sessions.borrow_mut() = vec![Session {
-                        id: "pose-test".into(),
-                        source: "Codex".into(),
-                        title: "Pose test".into(),
-                        status: status.into(),
-                        action: action.into(),
-                        observed: sessions::now(),
-                    }];
-                    v.timer.borrow_mut().running = manual;
-                    v.tick();
-                    checks.push((
-                        name,
-                        v.animation
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|a| a.last_row == row)
-                            && v.image.pixbuf().is_some(),
-                    ));
-                }
-                *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
-                v.sessions.borrow_mut().clear();
-                v.timer.borrow_mut().running = false;
-                v.pet_motion
-                    .borrow_mut()
-                    .completed(v.started.elapsed().as_secs_f64());
-                v.tick();
-                checks.push((
-                    "Pet celebrates a completed task",
-                    v.animation
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|a| a.last_row == 4),
-                ));
-                *v.sessions.borrow_mut() = saved_sessions;
-                v.timer.borrow_mut().running = saved_running;
-                *v.pet_motion.borrow_mut() = focus_anchor_core::pet_motion::Animator::default();
                 let weak = Rc::downgrade(&v);
                 glib::timeout_add_local_once(Duration::from_secs(2), move || {
                     if let Some(v) = weak.upgrade() {
                         checks.push((
-                            "Frame remains visible after animation",
-                            v.image.pixbuf().is_some(),
+                            "Task panel has no avatar",
+                            !v.image.is_visible() && v.animation.borrow().is_none(),
                         ));
                         let _ = capture_widget(&v.queue, &dir.join("queue.png"));
                         let _ = v.screenshot(&dir.join("pet.png"));

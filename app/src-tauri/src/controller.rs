@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use focus_anchor_core::bb::{BBSnapshot, BBThread};
 use focus_anchor_core::i18n::{set_language, tr};
-use focus_anchor_core::pets::discover_pets;
 use focus_anchor_core::{
     DetourGuard, GuardConfig, GuardState, Store, Subtask, Task, TaskThreadLink,
 };
@@ -701,7 +700,7 @@ impl Inner {
     // ------------------------------------------------------------------ pet visibility & settings
 
     pub fn pet_available(&self) -> bool {
-        !discover_pets(None).is_empty()
+        true
     }
 
     pub fn toggle_pet(&mut self, fx: &mut Vec<Effect>) {

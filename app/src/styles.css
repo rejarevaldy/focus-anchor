@@ -305,3 +305,13 @@ button.thread-row:hover { background: var(--surface-2); }
 
 .companion-panel.pet-only { border:0; background:transparent; }
 .pet-only .companion-head-content { display:none; }
+
+.task-companion { padding:0; }
+.anchor-bar { display:flex; align-items:center; gap:5px; padding:3px 6px; font-size:12px; cursor:grab; user-select:none; }
+.anchor-bar time { font-size:10px; color:var(--muted); white-space:nowrap; }
+.anchor-bar .btn { height:26px; padding:0 5px; border-color:transparent; background:transparent; font-size:11px; border-radius:0; }
+.anchor-bar .btn.icon { width:24px; padding:0; }
+.task-companion .live-agent { padding:3px 6px; }
+.task-companion .compact-task { padding:6px 8px; }
+.task-companion .thread-row { padding:6px 8px; }
+.task-companion .compact-focus { padding:3px 6px; }

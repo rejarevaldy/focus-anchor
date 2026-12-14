@@ -612,14 +612,10 @@ pub async fn export_markdown(ctl: State<'_, Controller>, scope: String) -> Res<S
 #[tauri::command(rename_all = "snake_case")]
 pub async fn settings_view(ctl: State<'_, Controller>) -> Res<Value> {
     let inner = ctl.lock();
-    let pets: Vec<Value> = discover_pets(None)
-        .into_iter()
-        .map(|p| json!({ "id": p.id, "name": p.display_name }))
-        .collect();
     Ok(json!({
         "settings": inner.store.all_settings(),
-        "pets": pets,
-        "pets_dir": focus_anchor_core::paths::pets_dir().display().to_string(),
+        "pets": [],
+        "pets_dir": "",
         "version": env!("CARGO_PKG_VERSION"),
         "windows": cfg!(windows),
     }))

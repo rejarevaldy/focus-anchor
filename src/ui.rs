@@ -3018,6 +3018,30 @@ impl View {
                 || self.task_preview.get_visible()
                 || self.expanded.get(),
         );
+        let pet_only = self.compact_pet()
+            && !self.shell.get_visible()
+            && !self.live_status.get_visible()
+            && !self.progress_marker.get_visible()
+            && !self.task_preview.get_visible()
+            && !self.expanded.get();
+        self.head_content.set_visible(!pet_only);
+        let width = if pet_only {
+            self.image.width_request().max(1) + 12
+        } else {
+            self.prefs.borrow()["width"]
+                .as_i64()
+                .unwrap_or(340)
+                .clamp(280, 440) as i32
+        };
+        if self.companion.width_request() != width {
+            self.companion.set_size_request(width, -1);
+            self.pet.resize(1, 1);
+        }
+        if pet_only {
+            class(&self.panel, "pet-only");
+        } else {
+            self.panel.style_context().remove_class("pet-only");
+        }
         self.pet.set_visible(!self.no_pet);
         if !self.expanded.get() {
             return;
@@ -3749,6 +3773,17 @@ impl View {
                     "Pet sits beside the summary without an empty top row",
                     v.pet.size().1 <= v.image.allocated_height() + 16,
                 ));
+                let saved_live = v.sessions.borrow().clone();
+                v.sessions.borrow_mut().clear();
+                v.refresh_pet_cards();
+                settle_layout();
+                checks.push((
+                    "Idle pet has no wide empty panel",
+                    v.pet.size().0 <= v.image.allocated_width() + 20,
+                ));
+                *v.sessions.borrow_mut() = saved_live;
+                v.refresh_pet_cards();
+                settle_layout();
                 let quiet_width = v.pet.size().0;
                 let _ = v.screenshot(&dir.join("pet-quiet.png"));
                 v.activity.emit_clicked();

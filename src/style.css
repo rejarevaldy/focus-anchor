@@ -142,3 +142,9 @@ button.fa-btn-primary:active { background-color: #c9c9cf; }
 .pet-controls .hud-step { font-size: 10px; padding: 0 3px; }
 
 .live-agent { background-color: rgba(19,22,27,0.88); border: 1px solid #2a313d; border-radius: 0; padding: 4px 7px; }
+
+.companion-panel { background-color: #13161b; border: 1px solid #2a313d; }
+.companion-panel .hud-shell, .companion-panel .thread-list, .companion-panel .progress-marker, .companion-panel .live-agent { border: 0; background-color: transparent; }
+.companion-panel .pet-controls { padding: 5px 7px; }
+.companion-panel .pet-controls button { border-color: transparent; background-color: transparent; }
+.companion-panel .pet-controls button:hover { background-color: #222a36; }

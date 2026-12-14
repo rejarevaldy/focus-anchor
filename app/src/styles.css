@@ -279,3 +279,10 @@ button.thread-row:hover { background: var(--surface-2); }
 .live-agent { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:4px 7px; font-size:11px; color:var(--muted); background:rgba(19,22,27,.88); border:1px solid var(--border); border-radius:0; cursor:pointer; text-align:left; }
 
 .companion-drag { cursor: grab; user-select:none; }
+
+.pet-companion { gap: 3px; }
+.companion-panel { display:flex; flex-direction:column; min-width:0; background:var(--bg); border:1px solid var(--border); }
+.companion-panel > .panel, .companion-panel > .live-agent { border:0; background:transparent; }
+.companion-panel .companion-controls.pet-mini { align-self:stretch; width:auto; padding:5px 7px; }
+.pet-mini .btn { background:transparent; border-color:transparent; }
+.pet-mini .btn:hover { background:#222a36; }

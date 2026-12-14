@@ -165,6 +165,7 @@ pub struct View {
     mode: gtk::ComboBoxText,
     show_pet: gtk::CheckButton,
     companion: gtk::Box,
+    panel: gtk::Box,
     shell: gtk::Box,
     heading: gtk::Box,
     actions: gtk::Box,
@@ -398,7 +399,7 @@ impl View {
         {
             pet.set_visual(Some(&visual));
         }
-        let root = gtk::Box::new(Vertical, 6);
+        let root = gtk::Box::new(Vertical, 3);
         root.set_size_request(
             prefs["width"].as_i64().unwrap_or(340).clamp(280, 440) as i32,
             -1,
@@ -426,14 +427,18 @@ impl View {
         event.add(&image);
         event.set_halign(gtk::Align::End);
         root.pack_start(&event, false, false, 0);
+        let panel = gtk::Box::new(Vertical, 0);
+        class(&panel, "companion-panel");
+        root.pack_start(&panel, false, false, 0);
         let progress_marker = gtk::Box::new(Horizontal, 6);
         progress_marker.set_no_show_all(true);
         class(&progress_marker, "progress-marker");
-        root.pack_start(&progress_marker, false, false, 0);
+        panel.pack_start(&progress_marker, false, false, 0);
         let live_status = gtk::Box::new(Horizontal, 0);
         live_status.set_no_show_all(true);
-        root.pack_start(&live_status, false, false, 0);
-        root.pack_start(&shell, false, false, 0);
+        panel.pack_start(&live_status, false, false, 0);
+        panel.pack_start(&shell, false, false, 0);
+        panel.reorder_child(&shell, 1);
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
         // Pet selection lives in More; keep the navigation to three primary actions.
@@ -459,11 +464,11 @@ impl View {
         )));
         activity.set_always_show_image(true);
         activity.set_tooltip_text(Some("Activity"));
-        actions.pack_end(&activity, false, false, 0);
+        actions.pack_start(&activity, false, false, 0);
         let pet_cards = gtk::Box::new(Vertical, 0);
         pet_cards.set_no_show_all(true);
         class(&pet_cards, "thread-list");
-        root.pack_start(&pet_cards, false, false, 0);
+        panel.pack_start(&pet_cards, false, false, 0);
         let (receiver_tx, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let quit = stop.clone();
@@ -539,6 +544,7 @@ impl View {
             mode: mode.clone(),
             show_pet: show_pet.clone(),
             companion: root.clone(),
+            panel: panel.clone(),
             shell: shell.clone(),
             heading: mode_bar.clone(),
             actions: actions.clone(),
@@ -977,7 +983,7 @@ impl View {
             }
             glib::Propagation::Proceed
         });
-        view.shell.show_all();
+        view.panel.show_all();
         view.settings();
         view.refresh();
         view.pet.show_all();
@@ -1170,6 +1176,21 @@ impl View {
             grip_parent.reorder_child(&self.drag_grip, 0);
             self.drag_grip.show_all();
         }
+        if compact {
+            for (index, widget) in [
+                self.drag_grip.upcast_ref::<gtk::Widget>(),
+                self.compact_date.upcast_ref(),
+                self.add_task.upcast_ref(),
+                self.tasks_toggle.upcast_ref(),
+                self.activity.upcast_ref(),
+                self.settings_shortcut.upcast_ref(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.actions.reorder_child(widget, index as i32);
+            }
+        }
         self.heading.set_no_show_all(true);
         for child in self.heading.children() {
             child.show_all();
@@ -1179,11 +1200,7 @@ impl View {
         self.settings_shortcut.set_visible(compact);
         self.add_task
             .set_label(if compact { "" } else { "Add task" });
-        self.shell.set_halign(if compact {
-            gtk::Align::End
-        } else {
-            gtk::Align::Fill
-        });
+        self.shell.set_halign(gtk::Align::Fill);
         if compact {
             class(&self.shell, "pet-controls");
             class(&self.task_preview, "thread-list");
@@ -1193,11 +1210,7 @@ impl View {
                 .style_context()
                 .remove_class("thread-list");
         }
-        let parent = if compact {
-            &self.companion
-        } else {
-            &self.shell
-        };
+        let parent = if compact { &self.panel } else { &self.shell };
         if self.task_preview.parent().as_ref() != Some(parent.upcast_ref()) {
             if let Some(old) = self
                 .task_preview
@@ -1208,7 +1221,7 @@ impl View {
             }
             parent.pack_start(&self.task_preview, false, false, 0);
             if compact {
-                parent.reorder_child(&self.task_preview, 4);
+                parent.reorder_child(&self.task_preview, 3);
             }
         }
         self.pet.resize(1, 1);
@@ -2919,7 +2932,8 @@ impl View {
             .iter()
             .filter(|session| matches!(session.status.as_str(), "running" | "waiting"))
             .collect::<Vec<_>>();
-        self.live_status.set_visible(!live.is_empty());
+        self.live_status
+            .set_visible(!live.is_empty() && !self.expanded.get());
         if let Some(session) = live.first() {
             let summary = gtk::Button::new();
             class(&summary, "live-agent");
@@ -2971,23 +2985,27 @@ impl View {
             "Activity · {active} active sessions · Ctrl+2"
         )));
         self.pet_cards.set_visible(self.expanded.get());
+        self.panel.set_no_show_all(true);
+        self.panel.set_visible(
+            self.shell.get_visible()
+                || self.live_status.get_visible()
+                || self.progress_marker.get_visible()
+                || self.task_preview.get_visible()
+                || self.expanded.get(),
+        );
         self.pet.set_visible(!self.no_pet);
         if !self.expanded.get() {
             return;
         }
-        let heading = label("Agent activity", "field-label");
+        let heading = label(&format!("Active agents · {active}"), "field-label");
         heading.set_margin_start(10);
         heading.set_margin_top(10);
         heading.set_margin_bottom(4);
         self.pet_cards.pack_start(&heading, false, false, 0);
         let visible = list
             .iter()
-            .filter(|s| {
-                s.status == "running"
-                    || s.status == "waiting"
-                    || (self.expanded.get() && s.observed + 3600 > sessions::now())
-            })
-            .take(5);
+            .filter(|session| matches!(session.status.as_str(), "running" | "waiting"))
+            .take(3);
         for session in visible {
             let detail = session.detail();
             self.pet_cards.pack_start(
@@ -3003,9 +3021,9 @@ impl View {
                 0,
             );
         }
-        if list.is_empty() {
+        if active == 0 {
             self.pet_cards
-                .pack_start(&label("No recent activity", "hud-step"), false, false, 10);
+                .pack_start(&label("No active agents", "hud-step"), false, false, 10);
         }
         drop(list);
         let all = button("All activity", "fa-btn-ghost");
@@ -3556,6 +3574,13 @@ impl View {
         }
     }
     pub fn self_test(self: &Rc<Self>, dir: &Path) {
+        fn settle_activity_capture(view: &View, dir: &Path) {
+            let loop_ = glib::MainLoop::new(None, false);
+            let stop = loop_.clone();
+            glib::timeout_add_local_once(Duration::from_millis(200), move || stop.quit());
+            loop_.run();
+            let _ = view.screenshot(&dir.join("activity-unified.png"));
+        }
         self.stop.store(true, Ordering::Relaxed);
         let result = (|| -> Result<()> {
             let mut store = self.store.borrow_mut();
@@ -3645,6 +3670,12 @@ impl View {
                         .any(|button| button.child().is_some_and(|widget| widget.is::<gtk::Box>())),
                 ));
                 checks.push((
+                    "Expanded Activity shares the controls surface without a duplicate summary",
+                    !v.live_status.is_visible()
+                        && v.pet_cards.parent().as_ref() == Some(v.panel.upcast_ref())
+                        && v.shell.parent().as_ref() == Some(v.panel.upcast_ref()),
+                ));
+                checks.push((
                     "Bell opens thread tray",
                     v.pet_cards.is_visible()
                         && v.pet_cards
@@ -3652,6 +3683,7 @@ impl View {
                             .iter()
                             .all(gtk::prelude::WidgetExt::is_visible),
                 ));
+                settle_activity_capture(&v, &dir);
                 v.activity.emit_clicked();
                 checks.push(("Bell collapses thread tray", !v.pet_cards.is_visible()));
                 v.activity.emit_clicked();
@@ -3689,6 +3721,9 @@ impl View {
                 ));
                 settle_layout();
                 let _ = v.screenshot(&dir.join("pet-quiet.png"));
+                v.activity.emit_clicked();
+                settle_activity_capture(&v, &dir);
+                v.activity.emit_clicked();
                 v.tasks_toggle.emit_clicked();
                 checks.push((
                     "Task list mode pauses focus and shows tasks",
@@ -3714,7 +3749,7 @@ impl View {
                 ));
                 checks.push((
                     "Pet task list opens outside the toolbar",
-                    v.task_preview.parent().as_ref() == Some(v.companion.upcast_ref()),
+                    v.task_preview.parent().as_ref() == Some(v.panel.upcast_ref()),
                 ));
                 v.tasks_toggle.emit_clicked();
                 settle_layout();

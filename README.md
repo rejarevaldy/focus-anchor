@@ -23,7 +23,7 @@ timer or mode switch. Complete the task or use **Clear in progress** to remove i
 
 Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
 
-In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
+In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. Controls and opened trays share one panel; opening Activity replaces the summary instead of repeating it. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
 
 The current date stays visible. **Tasks** opens your task list; **Activity** opens
 BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
@@ -124,7 +124,7 @@ achor --import-pet /path/to/pet.zip
 
 ## Agent activity
 
-The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to five recent activity rows with provider
+The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to three active agent rows with provider
 icons, state, and the latest public action. Click again to collapse, or choose
 View all for the searchable Activity tab. Hovering does not open or resize it.
 Live work takes priority over historical errors in the shared pet animation state. Labels and controls in the native Linux app use English.

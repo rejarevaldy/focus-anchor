@@ -118,7 +118,8 @@ fn read_bb(path: &Path, time: u64) -> Option<Vec<Session>> {
                     "unknown"
                 } else {
                     match entry["status"].as_str().unwrap_or(fallback) {
-                        "active" => "running",
+                        "active" | "running" | "working" => "running",
+                        "waiting" | "needs_input" => "waiting",
                         "error" => "error",
                         "idle" => "idle",
                         _ => "unknown",
@@ -445,6 +446,31 @@ mod tests {
         assert_eq!(collector.bridge(&path, 200)[0].status, "unknown");
         fs::write(&path, r#"{"updatedAt":201000,"active":[]}"#).unwrap();
         assert!(collector.bridge(&path, 201).is_empty());
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn bridge_accepts_working_and_waiting_statuses() {
+        let path = std::env::temp_dir().join(format!("achor-statuses-{}.json", std::process::id()));
+        fs::write(&path, r#"{"updatedAt":100000,"active":[{"id":"thr_work","status":"working"},{"id":"thr_input","status":"waiting"}]}"#).unwrap();
+        let sessions = read_bb(&path, 100).unwrap();
+        assert_eq!(
+            sessions.iter().find(|s| s.id == "thr_work").unwrap().status,
+            "running"
+        );
+        assert_eq!(
+            sessions
+                .iter()
+                .find(|s| s.id == "thr_input")
+                .unwrap()
+                .status,
+            "waiting"
+        );
+        assert!(
+            read_bb(&path, 200)
+                .unwrap()
+                .iter()
+                .all(|s| s.status == "unknown")
+        );
         fs::remove_file(path).unwrap();
     }
     #[test]

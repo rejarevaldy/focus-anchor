@@ -7,10 +7,13 @@ import bb from "../assets/providers/bb.png";
 import codex from "../assets/providers/codex.webp";
 import claude from "../assets/providers/claude.png";
 const icons:Record<string,string>={BB:bb,Codex:codex,Claude:claude};
+export function ProviderIcon(props:{source:string}) {
+ return <img class="provider-icon" src={icons[props.source]} alt={props.source} width="16" height="16"/>;
+}
 export function ThreadRows(props:{sessions:Session[]}){
  return <div class="thread-rows"><For each={props.sessions} fallback={<div class="faint activity-empty">No recent activity</div>}>{session=>
   <Dynamic component={session.source==="BB"?"button":"div"} class="thread-row" type={session.source==="BB"?"button":undefined} title={`${session.source}: ${session.title}`} onClick={session.source==="BB"?()=>void call("open_bb",{thread_id:session.id}):undefined}>
-   <img class="provider-icon" src={icons[session.source]} alt={session.source} width="16" height="16"/>
+   <ProviderIcon source={session.source}/>
    <div class="col grow" style={{gap:"2px"}}><span class="ellipsis thread-title">{session.title}</span><span class="faint ellipsis">{statusLabel(session.status)}{session.action?` · ${session.action}`:""}</span></div>
    <span class={`activity-dot ${session.status}`} aria-label={statusLabel(session.status)}/>
   </Dynamic>

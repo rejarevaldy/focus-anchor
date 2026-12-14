@@ -176,9 +176,6 @@ impl Animator {
         if sessions.iter().any(|s| s.status == "waiting") {
             return State::Waiting;
         }
-        if sessions.iter().any(|s| s.status == "error") {
-            return State::Failed;
-        }
         if now < self.complete_until {
             return State::Completed;
         }
@@ -202,6 +199,9 @@ impl Animator {
         if sessions.iter().any(|s| s.status == "running") {
             return State::Working;
         }
+        if sessions.iter().any(|s| s.status == "error") {
+            return State::Failed;
+        }
         if now < self.greeting_until.unwrap_or(0.0) {
             State::Waving
         } else {
@@ -221,6 +221,22 @@ mod tests {
             action: String::new(),
             observed: 0,
         }
+    }
+    #[test]
+    fn live_work_takes_priority_over_historical_errors() {
+        let mut animator = Animator::default();
+        let mut failed = session("error");
+        failed.id = "old:error".into();
+        let running = session("running");
+        assert_eq!(
+            animator.update(&[failed.clone(), running], false, 0.0),
+            State::Working
+        );
+        assert_eq!(
+            animator.update(&[failed.clone()], true, 1.0),
+            State::Working
+        );
+        assert_eq!(animator.update(&[failed], false, 4.0), State::Failed);
     }
     #[test]
     fn historical_completed_sessions_do_not_celebrate_at_startup() {
@@ -244,9 +260,9 @@ mod tests {
         assert_eq!(a.update(&[], false, 3.0), State::Completed);
     }
     #[test]
-    fn blocked_sessions_override_background_work() {
+    fn waiting_sessions_override_background_work() {
         let mut a = Animator::default();
-        assert_eq!(a.update(&[session("error")], true, 0.0), State::Failed);
+        assert_eq!(a.update(&[session("error")], false, 0.0), State::Failed);
         assert_eq!(a.update(&[session("waiting")], true, 1.0), State::Waiting);
         assert_eq!(a.update(&[session("unknown")], false, 3.0), State::Idle);
     }

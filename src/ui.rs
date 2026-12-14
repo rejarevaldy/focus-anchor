@@ -167,6 +167,10 @@ pub struct View {
     companion: gtk::Box,
     shell: gtk::Box,
     heading: gtk::Box,
+    actions: gtk::Box,
+    drag_grip: gtk::EventBox,
+    controls_open: Cell<bool>,
+    live_status: gtk::Box,
     compact_date: gtk::Label,
     add_task: gtk::Button,
     settings_shortcut: gtk::Button,
@@ -250,13 +254,25 @@ impl View {
         } else {
             "focus"
         }));
-        mode_bar.pack_start(&label("Anchor", "hud-title"), true, true, 0);
+        let header_content = gtk::Box::new(Horizontal, 8);
+        header_content.pack_start(&label("Anchor", "hud-title"), true, true, 0);
         let date_label = label(
             &chrono::Local::now().format("%a, %d %b").to_string(),
             "hud-step",
         );
         date_label.set_halign(gtk::Align::End);
-        mode_bar.pack_end(&date_label, true, true, 0);
+        header_content.pack_end(&date_label, false, false, 0);
+        let header_drag = gtk::EventBox::new();
+        header_drag.set_visible_window(false);
+        header_drag.set_above_child(true);
+        header_drag.set_tooltip_text(Some("Drag this header to move Anchor"));
+        header_drag.add(&header_content);
+        header_drag.add_events(
+            gdk::EventMask::BUTTON_PRESS_MASK
+                | gdk::EventMask::BUTTON_RELEASE_MASK
+                | gdk::EventMask::POINTER_MOTION_MASK,
+        );
+        mode_bar.pack_start(&header_drag, true, true, 0);
         shell.pack_start(&mode_bar, false, false, 0);
         let top = gtk::Box::new(Horizontal, 10);
         let title = label("No task selected", "hud-title");
@@ -390,6 +406,7 @@ impl View {
         pet.add(&root);
         let event = gtk::EventBox::new();
         event.set_visible_window(false);
+        event.set_above_child(true);
         event.set_tooltip_text(Some(
             "Drag the pet or header to move · click for quick actions",
         ));
@@ -413,6 +430,9 @@ impl View {
         progress_marker.set_no_show_all(true);
         class(&progress_marker, "progress-marker");
         root.pack_start(&progress_marker, false, false, 0);
+        let live_status = gtk::Box::new(Horizontal, 0);
+        live_status.set_no_show_all(true);
+        root.pack_start(&live_status, false, false, 0);
         root.pack_start(&shell, false, false, 0);
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
@@ -521,6 +541,10 @@ impl View {
             companion: root.clone(),
             shell: shell.clone(),
             heading: mode_bar.clone(),
+            actions: actions.clone(),
+            drag_grip: drag_grip.clone(),
+            controls_open: Cell::new(false),
+            live_status,
             compact_date: compact_date.clone(),
             add_task: add_task.clone(),
             settings_shortcut: settings_shortcut.clone(),
@@ -800,7 +824,7 @@ impl View {
             }
             glib::Propagation::Stop
         });
-        for event in [&event, &drag_grip] {
+        for (event, is_pet) in [(&event, true), (&drag_grip, false), (&header_drag, false)] {
             let weak = Rc::downgrade(&view);
             event.connect_button_press_event(move |_, e| {
                 if let Some(v) = weak.upgrade() {
@@ -824,19 +848,19 @@ impl View {
                     return glib::Propagation::Proceed;
                 }
                 if let Some(v) = weak.upgrade()
-                    && let Some((x, y, wx, wy)) = v.drag.get()
+                    && let Some((x, y, wx, _)) = v.drag.get()
                 {
                     let (nx, ny) = e.root();
                     if !v.dragging.get() && ((nx - x).abs() > 5. || (ny - y).abs() > 5.) {
                         v.dragging.set(true);
+                        v.pet
+                            .begin_move_drag(1, nx.round() as i32, ny.round() as i32, e.time());
                     }
                     if v.dragging.get() {
                         v.pet_motion.borrow_mut().moving(
                             wx as f64 + (nx - x) - v.pet.position().0 as f64,
                             v.started.elapsed().as_secs_f64(),
                         );
-                        v.pet
-                            .move_(wx + (nx - x).round() as i32, wy + (ny - y).round() as i32);
                     }
                 }
                 glib::Propagation::Proceed
@@ -847,13 +871,33 @@ impl View {
                     if e.button() == 3 {
                         v.pet_menu(e);
                     } else if e.button() == 1 && v.drag.take().is_some() && !v.dragging.get() {
-                        v.quick_menu(e);
+                        if is_pet && v.compact_pet() {
+                            v.toggle_pet_controls();
+                        } else if is_pet {
+                            v.quick_menu(e);
+                        }
                     }
                     v.persist();
                 }
                 glib::Propagation::Stop
             });
         }
+        let weak = Rc::downgrade(&view);
+        view.pet.connect_configure_event(move |_, event| {
+            if let Some(view) = weak.upgrade()
+                && let Some((_, _, previous_x, _)) = view.drag.get()
+                && view.dragging.get()
+            {
+                let (x, y) = event.position();
+                view.pet_motion.borrow_mut().moving(
+                    (x - previous_x) as f64,
+                    view.started.elapsed().as_secs_f64(),
+                );
+                view.drag.set(Some((x as f64, y as f64, x, y)));
+                view.persist();
+            }
+            false
+        });
         let weak = Rc::downgrade(&view);
         view.pet.connect_size_allocate(move |window, allocation| {
             if weak.upgrade().is_none() {
@@ -933,6 +977,7 @@ impl View {
             }
             glib::Propagation::Proceed
         });
+        view.shell.show_all();
         view.settings();
         view.refresh();
         view.pet.show_all();
@@ -1099,11 +1144,31 @@ impl View {
     fn sync_companion_layout(&self) {
         let compact = self.compact_pet();
         if compact && !self.shell.style_context().has_class("pet-controls") {
+            self.controls_open.set(false);
             self.tasks_expanded.set(false);
             self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
             self.task_preview.hide();
             self.expanded.set(false);
             self.pet_cards.hide();
+        }
+        self.shell.set_no_show_all(true);
+        self.shell.set_visible(!compact || self.controls_open.get());
+        let grip_parent = if compact {
+            &self.actions
+        } else {
+            &self.heading
+        };
+        if self.drag_grip.parent().as_ref() != Some(grip_parent.upcast_ref()) {
+            if let Some(parent) = self
+                .drag_grip
+                .parent()
+                .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+            {
+                parent.remove(&self.drag_grip);
+            }
+            grip_parent.pack_start(&self.drag_grip, false, false, 0);
+            grip_parent.reorder_child(&self.drag_grip, 0);
+            self.drag_grip.show_all();
         }
         self.heading.set_no_show_all(true);
         for child in self.heading.children() {
@@ -1143,9 +1208,21 @@ impl View {
             }
             parent.pack_start(&self.task_preview, false, false, 0);
             if compact {
-                parent.reorder_child(&self.task_preview, 3);
+                parent.reorder_child(&self.task_preview, 4);
             }
         }
+        self.pet.resize(1, 1);
+    }
+    fn toggle_pet_controls(self: &Rc<Self>) {
+        self.controls_open.set(!self.controls_open.get());
+        if !self.controls_open.get() {
+            self.tasks_expanded.set(false);
+            self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
+            self.expanded.set(false);
+        }
+        self.sync_companion_layout();
+        self.refresh_task_preview();
+        self.refresh_pet_cards();
         self.pet.resize(1, 1);
     }
     fn progress_task(&self) -> Option<Task> {
@@ -1251,6 +1328,8 @@ impl View {
             if in_queue {
                 self.queue.hide();
             } else {
+                self.controls_open.set(false);
+                self.sync_companion_layout();
                 self.expanded.set(false);
                 self.tasks_expanded.set(false);
                 self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
@@ -1267,6 +1346,10 @@ impl View {
     }
     fn toggle_tasks(self: &Rc<Self>) {
         let show = !self.tasks_expanded.get();
+        if show {
+            self.controls_open.set(true);
+            self.sync_companion_layout();
+        }
         self.tasks_expanded.set(show);
         self.prefs.borrow_mut()["tasksExpanded"] = json!(show);
         if show {
@@ -2819,6 +2902,8 @@ impl View {
     fn toggle_activity(self: &Rc<Self>) {
         self.expanded.set(!self.expanded.get());
         if self.expanded.get() {
+            self.controls_open.set(true);
+            self.sync_companion_layout();
             self.tasks_expanded.set(false);
             self.prefs.borrow_mut()["tasksExpanded"] = json!(false);
             self.refresh_task_preview();
@@ -2828,7 +2913,51 @@ impl View {
     }
     fn refresh_pet_cards(self: &Rc<Self>) {
         clear(&self.pet_cards);
+        clear(&self.live_status);
         let list = self.sessions.borrow();
+        let live = list
+            .iter()
+            .filter(|session| matches!(session.status.as_str(), "running" | "waiting"))
+            .collect::<Vec<_>>();
+        self.live_status.set_visible(!live.is_empty());
+        if let Some(session) = live.first() {
+            let summary = gtk::Button::new();
+            class(&summary, "live-agent");
+            let row = gtk::Box::new(Horizontal, 6);
+            row.pack_start(&crate::icons::source(&session.source), false, false, 0);
+            let status = if session.status == "waiting" {
+                "Needs input"
+            } else {
+                "Working"
+            };
+            let title = label(&format!("{status} · {}", session.title), "hud-step");
+            title.set_hexpand(true);
+            title.set_max_width_chars(30);
+            row.pack_start(&title, true, true, 0);
+            if live.len() > 1 {
+                row.pack_end(
+                    &label(&format!("+{}", live.len() - 1), "hud-step"),
+                    false,
+                    false,
+                    0,
+                );
+            }
+            summary.add(&row);
+            summary.set_tooltip_text(Some(&format!(
+                "{} · {} · click for Activity",
+                session.source, session.title
+            )));
+            let weak = Rc::downgrade(self);
+            summary.connect_clicked(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.toggle_activity();
+                }
+            });
+            self.live_status.pack_start(&summary, true, true, 0);
+            for child in self.live_status.children() {
+                child.show_all();
+            }
+        }
         let active = list
             .iter()
             .filter(|s| s.status == "running" || s.status == "waiting")
@@ -3500,6 +3629,10 @@ impl View {
                         v.animation.borrow().is_some() && !v.import.is_visible(),
                     ),
                 ];
+                checks.push((
+                    "Working thread stays visible above collapsed Activity",
+                    v.live_status.is_visible() && !v.live_status.children().is_empty(),
+                ));
                 checks.push(("Thread tray starts collapsed", !v.pet_cards.is_visible()));
                 v.activity.emit_clicked();
                 checks.push(("Running cards", v.pet_cards.children().len() >= 2));
@@ -3546,6 +3679,16 @@ impl View {
                     "Pet task mode starts with collapsed trays",
                     !v.tasks_expanded.get() && !v.expanded.get(),
                 ));
+                checks.push(("Pet controls start hidden", !v.shell.is_visible()));
+                v.toggle_pet_controls();
+                checks.push(("Pet click opens its controls", v.shell.is_visible()));
+                v.toggle_pet_controls();
+                checks.push((
+                    "Pet click collapses controls without hiding Working",
+                    !v.shell.is_visible() && v.live_status.is_visible(),
+                ));
+                settle_layout();
+                let _ = v.screenshot(&dir.join("pet-quiet.png"));
                 v.tasks_toggle.emit_clicked();
                 checks.push((
                     "Task list mode pauses focus and shows tasks",
@@ -3978,6 +4121,8 @@ impl View {
                 checks.push((
                     "Pet is optional; controls remain visible",
                     !v.image.is_visible()
+                        && v.shell.is_visible()
+                        && v.heading.is_visible()
                         && v.pet.is_visible()
                         && v.tick_interval() == Duration::from_secs(1),
                 ));

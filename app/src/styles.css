@@ -275,3 +275,7 @@ button.thread-row:hover { background: var(--surface-2); }
 .pet-mini time { font-size: 10px; padding: 0 3px; white-space: nowrap; }
 .pet-mini .btn { padding: 0 5px; }
 .pet-mini .btn.icon { padding: 0; }
+
+.live-agent { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:4px 7px; font-size:11px; color:var(--muted); background:rgba(19,22,27,.88); border:1px solid var(--border); border-radius:0; cursor:pointer; text-align:left; }
+
+.companion-drag { cursor: grab; user-select:none; }

@@ -23,12 +23,11 @@ timer or mode switch. Complete the task or use **Clear in progress** to remove i
 
 Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
 
-In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, the list starts collapsed beneath a single-row shortcut toolbar. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
+In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
 
 The current date stays visible. **Tasks** opens your task list; **Activity** opens
 BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
-or Calendar in Tasks/More to browse scheduled work. Drag the pet or the grip in its
-header to move the companion; the position is saved across restarts.
+or Calendar in Tasks/More to browse scheduled work. Drag the pet, its toolbar grip, or the full Anchor header to move the companion, including when no pet is enabled. The position is saved across restarts.
 
 Keyboard shortcuts work while Anchor is focused: Ctrl+N for Add task, Ctrl+1 for Tasks, Ctrl+2 for Activity, Ctrl+3 for Calendar, Ctrl+, for Settings, and Escape to close/collapse. They are also listed in Settings.
 
@@ -125,11 +124,10 @@ achor --import-pet /path/to/pet.zip
 
 ## Agent activity
 
-The companion starts with its thread tray collapsed. Its bell shows the active
-session count; click it to open up to five recent activity rows with provider
+The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to five recent activity rows with provider
 icons, state, and the latest public action. Click again to collapse, or choose
 View all for the searchable Activity tab. Hovering does not open or resize it.
-Labels and controls in the native Linux app use English.
+Live work takes priority over historical errors in the shared pet animation state. Labels and controls in the native Linux app use English.
 
 - **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its
   `hostName` and `statePath` settings to write the desktop cache (default

@@ -166,6 +166,8 @@ pub struct View {
     show_pet: gtk::CheckButton,
     companion: gtk::Box,
     panel: gtk::Box,
+    head_content: gtk::Box,
+    pet_slot: gtk::EventBox,
     shell: gtk::Box,
     heading: gtk::Box,
     actions: gtk::Box,
@@ -425,20 +427,29 @@ impl View {
         image.set_no_show_all(true);
         image.set_halign(gtk::Align::End);
         event.add(&image);
-        event.set_halign(gtk::Align::End);
-        root.pack_start(&event, false, false, 0);
+        event.set_halign(gtk::Align::Start);
+        event.set_valign(gtk::Align::Center);
+        event.set_no_show_all(true);
+
         let panel = gtk::Box::new(Vertical, 0);
         class(&panel, "companion-panel");
         root.pack_start(&panel, false, false, 0);
+        let head = gtk::Box::new(Horizontal, 6);
+        class(&head, "companion-head");
+        let head_content = gtk::Box::new(Vertical, 0);
+        head_content.set_valign(gtk::Align::Center);
+        head.pack_start(&event, false, false, 0);
+        head.pack_start(&head_content, true, true, 0);
+        panel.pack_start(&head, false, false, 0);
         let progress_marker = gtk::Box::new(Horizontal, 6);
         progress_marker.set_no_show_all(true);
         class(&progress_marker, "progress-marker");
-        panel.pack_start(&progress_marker, false, false, 0);
+        head_content.pack_start(&progress_marker, false, false, 0);
         let live_status = gtk::Box::new(Horizontal, 0);
         live_status.set_no_show_all(true);
-        panel.pack_start(&live_status, false, false, 0);
-        panel.pack_start(&shell, false, false, 0);
-        panel.reorder_child(&shell, 1);
+        head_content.pack_start(&live_status, false, false, 0);
+        head_content.pack_start(&shell, false, false, 0);
+        head_content.reorder_child(&shell, 1);
         let import = button("Pet", "fa-btn-ghost");
         import.set_halign(gtk::Align::End);
         // Pet selection lives in More; keep the navigation to three primary actions.
@@ -545,6 +556,8 @@ impl View {
             show_pet: show_pet.clone(),
             companion: root.clone(),
             panel: panel.clone(),
+            head_content,
+            pet_slot: event.clone(),
             shell: shell.clone(),
             heading: mode_bar.clone(),
             actions: actions.clone(),
@@ -1157,6 +1170,8 @@ impl View {
             self.expanded.set(false);
             self.pet_cards.hide();
         }
+        self.pet_slot
+            .set_visible(self.show_pet.is_active() && self.animation.borrow().is_some());
         self.shell.set_no_show_all(true);
         self.shell.set_visible(!compact || self.controls_open.get());
         let grip_parent = if compact {
@@ -1221,7 +1236,7 @@ impl View {
             }
             parent.pack_start(&self.task_preview, false, false, 0);
             if compact {
-                parent.reorder_child(&self.task_preview, 3);
+                parent.reorder_child(&self.task_preview, 1);
             }
         }
         self.pet.resize(1, 1);
@@ -1376,8 +1391,11 @@ impl View {
     fn refresh_task_preview(self: &Rc<Self>) {
         clear(&self.task_preview);
         let tasks = self.store.borrow().list("today").unwrap_or_default();
-        self.tasks_toggle
-            .set_label(&format!("Tasks {}", tasks.len()));
+        self.tasks_toggle.set_label(&if self.compact_pet() {
+            "Tasks".into()
+        } else {
+            format!("Tasks {}", tasks.len())
+        });
         let visible = !self.is_focus_mode() && self.tasks_expanded.get();
         self.tasks_toggle
             .set_tooltip_text(Some(if self.is_focus_mode() {
@@ -1391,12 +1409,10 @@ impl View {
         if !visible {
             return;
         }
-        self.task_preview.pack_start(
-            &label(&format!("Today · {}", tasks.len()), "field-label"),
-            false,
-            false,
-            5,
-        );
+        let heading = label(&format!("Today · {}", tasks.len()), "field-label");
+        heading.set_margin_start(10);
+        heading.set_margin_end(10);
+        self.task_preview.pack_start(&heading, false, false, 5);
         if tasks.is_empty() {
             self.task_preview.pack_start(
                 &label("No tasks yet. Use Add task to get started.", "field-hint"),
@@ -1424,27 +1440,6 @@ impl View {
                 }
             });
             actions.pack_start(&done, false, false, 0);
-            let progressing = self.progress_id.get() == Some(id);
-            let progress = icon_button(
-                "go-next-symbolic",
-                if progressing {
-                    "Clear in progress"
-                } else {
-                    "Mark in progress"
-                },
-                if progressing {
-                    "fa-btn"
-                } else {
-                    "fa-btn-ghost"
-                },
-            );
-            let weak = Rc::downgrade(self);
-            progress.connect_clicked(move |_| {
-                if let Some(view) = weak.upgrade() {
-                    view.mark_progress(if progressing { None } else { Some(id) });
-                }
-            });
-            actions.pack_start(&progress, false, false, 0);
             let edit = icon_button("document-edit-symbolic", "Edit task", "fa-btn-ghost");
             // The pencil sits beside Done; its tooltip and accessible name remain explicit.
             let weak = Rc::downgrade(self);
@@ -1802,6 +1797,13 @@ impl View {
     fn edit_task_for(self: &Rc<Self>, id: Option<i64>, interrupt: bool, day: Option<String>) {
         let interrupt = interrupt && self.is_focus_mode();
         let existing = id.and_then(|id| self.store.borrow().get(id).ok().flatten());
+        let initial_images = match id.map(|id| self.store.borrow().task_images(id)).transpose() {
+            Ok(images) => images.unwrap_or_default(),
+            Err(error) => {
+                self.fail(error);
+                return;
+            }
+        };
         let dialog = self.dialog(if interrupt {
             "Interrupt task"
         } else if id.is_some() {
@@ -1813,7 +1815,7 @@ impl View {
         dialog.set_default_size(460, -1);
         dialog.set_resizable(false);
         let area = dialog.content_area();
-        area.set_spacing(14);
+        area.set_spacing(10);
         let heading = gtk::Box::new(Horizontal, 10);
         heading.pack_start(
             &gtk::Image::from_icon_name(
@@ -2024,6 +2026,8 @@ impl View {
             !t.next_step.is_empty() || !t.due_time.is_empty() || !t.description.is_empty()
         }));
         area.pack_start(&details, false, false, 0);
+        let image_picker = crate::task_images::ImagePicker::new(&dialog, initial_images);
+        area.pack_start(&image_picker.widget, false, false, 0);
         let error = label("", "form-error");
         error.set_line_wrap(true);
         error.set_ellipsize(pango::EllipsizeMode::None);
@@ -2041,6 +2045,22 @@ impl View {
                 "Add task"
             });
         }
+        let form = gtk::Box::new(Vertical, 10);
+        for child in area.children() {
+            area.remove(&child);
+            form.pack_start(&child, false, false, 0);
+        }
+        let body = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        body.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        body.set_propagate_natural_height(true);
+        let available = gdk::Display::default()
+            .and_then(|display| display.primary_monitor().or_else(|| display.monitor(0)))
+            .map_or(600, |monitor| {
+                (monitor.workarea().height() - 140).clamp(280, 760)
+            });
+        body.set_max_content_height(available);
+        body.add(&form);
+        area.pack_start(&body, true, true, 0);
         dialog.show_all();
         title.grab_focus();
         while dialog.run() == gtk::ResponseType::Accept {
@@ -2076,29 +2096,32 @@ impl View {
                 let mut s = self.store.borrow_mut();
                 let kind = kind.active_id().unwrap_or_else(|| "support".into());
                 let bucket = bucket.active_id().unwrap_or_else(|| "today".into());
-                if let Some(id) = id {
-                    s.edit(
-                        id,
-                        &title.text(),
-                        &kind,
-                        &step.text(),
-                        &text(&buffer),
-                        &due.text(),
-                    )
-                    .and_then(|_| s.schedule_task(id, date.text().trim()))
-                } else {
-                    s.add_on(
-                        &title.text(),
-                        &kind,
-                        &bucket,
-                        &step.text(),
-                        &text(&buffer),
-                        &due.text(),
-                        interrupt,
-                        date.text().trim(),
-                    )
-                    .map(|_| ())
-                }
+                s.with_images(&image_picker.images.borrow(), |s| {
+                    if let Some(id) = id {
+                        s.edit(
+                            id,
+                            &title.text(),
+                            &kind,
+                            &step.text(),
+                            &text(&buffer),
+                            &due.text(),
+                        )?;
+                        s.schedule_task(id, date.text().trim())?;
+                        Ok((id, ()))
+                    } else {
+                        let id = s.add_on(
+                            &title.text(),
+                            &kind,
+                            &bucket,
+                            &step.text(),
+                            &text(&buffer),
+                            &due.text(),
+                            interrupt,
+                            date.text().trim(),
+                        )?;
+                        Ok((id, ()))
+                    }
+                })
             };
             match result {
                 Ok(()) => {
@@ -2976,18 +2999,20 @@ impl View {
             .iter()
             .filter(|s| s.status == "running" || s.status == "waiting")
             .count();
-        self.activity.set_label(&if active == 0 {
-            "Activity".to_owned()
-        } else {
-            format!("Activity {active}")
-        });
+        self.activity
+            .set_label(&if active == 0 || self.compact_pet() {
+                "Activity".to_owned()
+            } else {
+                format!("Activity {active}")
+            });
         self.activity.set_tooltip_text(Some(&format!(
             "Activity · {active} active sessions · Ctrl+2"
         )));
         self.pet_cards.set_visible(self.expanded.get());
         self.panel.set_no_show_all(true);
         self.panel.set_visible(
-            self.shell.get_visible()
+            self.pet_slot.get_visible()
+                || self.shell.get_visible()
                 || self.live_status.get_visible()
                 || self.progress_marker.get_visible()
                 || self.task_preview.get_visible()
@@ -3673,7 +3698,7 @@ impl View {
                     "Expanded Activity shares the controls surface without a duplicate summary",
                     !v.live_status.is_visible()
                         && v.pet_cards.parent().as_ref() == Some(v.panel.upcast_ref())
-                        && v.shell.parent().as_ref() == Some(v.panel.upcast_ref()),
+                        && v.shell.parent().as_ref() == Some(v.head_content.upcast_ref()),
                 ));
                 checks.push((
                     "Bell opens thread tray",
@@ -3720,9 +3745,18 @@ impl View {
                     !v.shell.is_visible() && v.live_status.is_visible(),
                 ));
                 settle_layout();
+                checks.push((
+                    "Pet sits beside the summary without an empty top row",
+                    v.pet.size().1 <= v.image.allocated_height() + 16,
+                ));
+                let quiet_width = v.pet.size().0;
                 let _ = v.screenshot(&dir.join("pet-quiet.png"));
                 v.activity.emit_clicked();
                 settle_activity_capture(&v, &dir);
+                checks.push((
+                    "Opening companion controls keeps the same width",
+                    v.pet.size().0 == quiet_width,
+                ));
                 v.activity.emit_clicked();
                 v.tasks_toggle.emit_clicked();
                 checks.push((
@@ -3979,14 +4013,93 @@ impl View {
                         false,
                     ));
                 }
+                let image_task = v.store.borrow().list("today").unwrap()[0].id;
+                let image_capture = dir.join("task-images.png");
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("Edit task")
+                        {
+                            let image = gtk::gdk_pixbuf::Pixbuf::new(
+                                gtk::gdk_pixbuf::Colorspace::Rgb,
+                                true,
+                                8,
+                                16,
+                                16,
+                            )
+                            .unwrap();
+                            image.fill(0x2fa7e8ff);
+                            gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_image(&image);
+                            if let Some(paste) = quick_button(dialog.upcast_ref(), "Paste image") {
+                                paste.emit_clicked();
+                            }
+                            let path = image_capture.clone();
+                            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                                let _ = capture_widget(&dialog, &path);
+                                dialog.response(gtk::ResponseType::Accept);
+                            });
+                        }
+                    }
+                });
+                v.edit_task(Some(image_task), false);
+                checks.push((
+                    "Paste screenshot saves an image with the task",
+                    v.store
+                        .borrow()
+                        .task_images(image_task)
+                        .is_ok_and(|images| images.len() == 1 && images[0].mime == "image/png"),
+                ));
+                for save in [false, true] {
+                    glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                        for window in gtk::Window::list_toplevels() {
+                            if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                                && dialog.title().as_deref() == Some("Edit task")
+                            {
+                                if let Some(remove) = quick_button(dialog.upcast_ref(), "Remove") {
+                                    remove.emit_clicked();
+                                }
+                                dialog.response(if save {
+                                    gtk::ResponseType::Accept
+                                } else {
+                                    gtk::ResponseType::Cancel
+                                });
+                            }
+                        }
+                    });
+                    v.edit_task(Some(image_task), false);
+                    checks.push((
+                        if save {
+                            "Saving image removal clears the attachment"
+                        } else {
+                            "Cancelling image removal preserves the attachment"
+                        },
+                        v.store
+                            .borrow()
+                            .task_images(image_task)
+                            .is_ok_and(|images| images.len() == if save { 0 } else { 1 }),
+                    ));
+                }
                 let completing = v.store.borrow().list("today").unwrap()[0].id;
-                if let Some(progress) =
-                    quick_button(v.task_preview.upcast_ref(), "Mark in progress")
-                {
-                    progress.emit_clicked();
+                fn progress_menu(widget: &gtk::Widget) -> Option<gtk::MenuItem> {
+                    if let Some(button) = widget.downcast_ref::<gtk::MenuButton>()
+                        && let Some(menu) = button.popup()
+                        && let Some(item) = menu
+                            .children()
+                            .into_iter()
+                            .filter_map(|item| item.downcast::<gtk::MenuItem>().ok())
+                            .find(|item| item.label().as_deref() == Some("Mark in progress"))
+                    {
+                        return Some(item);
+                    }
+                    widget
+                        .downcast_ref::<gtk::Container>()
+                        .and_then(|container| container.children().iter().find_map(progress_menu))
+                }
+                if let Some(progress) = progress_menu(v.task_preview.upcast_ref()) {
+                    progress.activate();
                 }
                 checks.push((
-                    "Quick progress action pins a task without starting focus",
+                    "Task menu pins progress without starting focus",
                     v.progress_id.get() == Some(completing) && !v.timer.borrow().running,
                 ));
                 if v.tasks_expanded.get() {

@@ -286,3 +286,19 @@ button.thread-row:hover { background: var(--surface-2); }
 .companion-panel .companion-controls.pet-mini { align-self:stretch; width:auto; padding:5px 7px; }
 .pet-mini .btn { background:transparent; border-color:transparent; }
 .pet-mini .btn:hover { background:#222a36; }
+
+.companion-head { display:flex; align-items:center; gap:6px; padding:4px 6px; }
+.companion-head .companion-sprite { align-self:center; flex:0 0 auto; }
+.companion-head-content { flex:1; min-width:0; }
+.companion-panel .companion-controls.pet-mini { padding:2px 0; }
+.companion-panel .live-agent { padding:3px 0; }
+.companion-panel .compact-task { padding:8px 10px; }
+.companion-panel .thread-row { padding:7px 10px; }
+
+.task-images { display:flex; flex-direction:column; gap:6px; }
+.task-image-strip { display:flex; gap:8px; overflow-x:auto; }
+.task-image { flex:0 0 88px; display:flex; flex-direction:column; }
+.task-image > button:first-child { height:64px; padding:3px; background:var(--surface); border:1px solid var(--border); cursor:zoom-in; }
+.task-image img { width:100%; height:100%; object-fit:contain; }
+.task-image-lightbox { position:fixed; inset:0; z-index:100; background:#000e; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:16px; }
+.task-image-lightbox img { max-width:100%; max-height:85vh; object-fit:contain; }

@@ -180,6 +180,29 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn task_images(&self, id: i64) -> Result<Vec<crate::attachments::TaskImage>> {
+        crate::attachments::list(&self.conn, id)
+    }
+    pub fn with_images<T>(
+        &mut self,
+        images: &[crate::attachments::TaskImage],
+        action: impl FnOnce(&mut Self) -> Result<(i64, T)>,
+    ) -> Result<T> {
+        crate::attachments::validate(images).map_err(rusqlite::Error::InvalidParameterName)?;
+        self.conn.execute_batch("SAVEPOINT task_image_edit")?;
+        let result = action(self).and_then(|(id, value)| {
+            crate::attachments::replace(&self.conn, id, images)?;
+            self.conn.execute_batch("RELEASE task_image_edit")?;
+            Ok(value)
+        });
+        if result.is_err() {
+            let _ = self
+                .conn
+                .execute_batch("ROLLBACK TO task_image_edit; RELEASE task_image_edit");
+        }
+        result
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -222,6 +245,7 @@ impl Store {
             path: path.to_path_buf(),
         };
         store.init_schema()?;
+        crate::attachments::init(&store.conn)?;
         Ok(store)
     }
 
@@ -721,7 +745,11 @@ impl Store {
         date: &str,
     ) -> Result<(Task, Option<Task>)> {
         crate::calendar::validate_date(date)?;
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = if self.conn.is_autocommit() {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
         let previous = self.get_active_task()?;
         if title.trim().is_empty() {
             return Err(rusqlite::Error::InvalidParameterName(
@@ -746,7 +774,9 @@ impl Store {
         )?;
         self.write_positions(&self.list_tasks("today")?)?;
         let fresh = self.get_task(new_task.id)?.unwrap_or(new_task);
-        transaction.commit()?;
+        if let Some(transaction) = transaction {
+            transaction.commit()?;
+        }
         Ok((fresh, previous))
     }
 

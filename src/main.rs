@@ -4,6 +4,7 @@ mod icons;
 mod pets;
 mod sessions;
 mod store;
+mod task_images;
 mod timer;
 mod ui;
 use fs2::FileExt;

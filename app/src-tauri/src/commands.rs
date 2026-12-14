@@ -189,6 +189,7 @@ pub async fn capture_task(
     as_sela: bool,
     to_inbox: bool,
     scheduled_date: Option<String>,
+    images: Option<Vec<focus_anchor_core::attachments::TaskImage>>,
 ) -> Res<()> {
     ctl.act(&app, |i, _| {
         i.capture_task(
@@ -200,6 +201,7 @@ pub async fn capture_task(
             as_sela,
             to_inbox,
             scheduled_date.as_deref().unwrap_or(""),
+            images.as_deref().unwrap_or(&[]),
         )
     })
 }
@@ -212,6 +214,14 @@ pub async fn get_task(ctl: State<'_, Controller>, id: i64) -> Res<Option<TaskCar
         .get_task(id)
         .map_err(err)?
         .map(|t| card(&inner.store, t)))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn task_images(
+    ctl: State<'_, Controller>,
+    id: i64,
+) -> Res<Vec<focus_anchor_core::attachments::TaskImage>> {
+    ctl.lock().store.task_images(id).map_err(err)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -231,23 +241,34 @@ pub async fn update_task(
     due_time: Option<String>,
     description: Option<String>,
     scheduled_date: Option<String>,
+    images: Option<Vec<focus_anchor_core::attachments::TaskImage>>,
 ) -> Res<()> {
     if let Some(date) = &scheduled_date {
         focus_anchor_core::calendar::validate_date(date).map_err(err)?;
     }
+    if let Some(images) = &images {
+        focus_anchor_core::attachments::validate(images).map_err(err)?;
+    }
     ctl.act(&app, |i, _| {
-        i.store
-            .update_task(
-                id,
-                title.as_deref(),
-                kind.as_deref(),
-                next_step.as_deref(),
-                due_time.as_deref(),
-                description.as_deref(),
-            )
-            .map_err(err)?;
-        if let Some(date) = &scheduled_date {
-            i.store.schedule_task(id, date).map_err(err)?;
+        let edit =
+            |store: &mut focus_anchor_core::Store| -> focus_anchor_core::store::Result<(i64, ())> {
+                store.update_task(
+                    id,
+                    title.as_deref(),
+                    kind.as_deref(),
+                    next_step.as_deref(),
+                    due_time.as_deref(),
+                    description.as_deref(),
+                )?;
+                if let Some(date) = &scheduled_date {
+                    store.schedule_task(id, date)?;
+                }
+                Ok((id, ()))
+            };
+        if let Some(images) = &images {
+            i.store.with_images(images, edit).map_err(err)?;
+        } else {
+            edit(&mut i.store).map_err(err)?;
         }
         Ok(())
     })

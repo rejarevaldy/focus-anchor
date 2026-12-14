@@ -104,6 +104,7 @@ export async function invoke(cmd: string, args: Record<string, unknown>): Promis
       return hud();
     case "active_task":
       return state === "empty" ? null : today[0];
+    case "task_images": return [];
     case "get_task":
       return [...today, ...inbox, ...done].find((t) => t.id === args.id) ?? today[0];
     case "queue_view":

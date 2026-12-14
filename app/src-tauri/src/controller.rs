@@ -409,12 +409,24 @@ impl Inner {
         as_sela: bool,
         to_inbox: bool,
         date: &str,
+        images: &[focus_anchor_core::attachments::TaskImage],
     ) -> Result<(), String> {
         focus_anchor_core::calendar::validate_date(date).map_err(|e| e.to_string())?;
+        focus_anchor_core::attachments::validate(images)?;
         if as_sela && self.store.get_setting("companion_mode") != "tasks" {
             let (new_t, prev) = self
                 .store
-                .interrupt_with_new_task_on(title, kind, next_step, due_time, description, date)
+                .with_images(images, |store| {
+                    let pair = store.interrupt_with_new_task_on(
+                        title,
+                        kind,
+                        next_step,
+                        due_time,
+                        description,
+                        date,
+                    )?;
+                    Ok((pair.0.id, pair))
+                })
                 .map_err(|e| e.to_string())?;
             self.timebox_remaining = self.timebox_seconds() as f64;
             self.focus_running = true;
@@ -433,16 +445,19 @@ impl Inner {
             let bucket = if to_inbox { "inbox" } else { "today" };
             let t = self
                 .store
-                .add_task_on(
-                    title,
-                    kind,
-                    next_step,
-                    bucket,
-                    due_time,
-                    false,
-                    description,
-                    date,
-                )
+                .with_images(images, |store| {
+                    let task = store.add_task_on(
+                        title,
+                        kind,
+                        next_step,
+                        bucket,
+                        due_time,
+                        false,
+                        description,
+                        date,
+                    )?;
+                    Ok((task.id, task))
+                })
                 .map_err(|e| e.to_string())?;
             let key = if t.bucket == "inbox" {
                 "banner.added_inbox"

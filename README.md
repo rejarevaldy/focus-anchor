@@ -17,13 +17,13 @@ The companion has two modes, selected in **Settings → Companion mode**:
 - **Focus timer** shows the active task, next step, and Start/Pause controls.
 - **Task list** shows today's tasks with **Done** and edit actions aligned on the right, with no timer or Start focus controls. Switching to this mode pauses the timer and focus reminders.
 
-In Task list mode, use the row’s arrow button or **Mark in progress** in its menu to pin its name
+In Task list mode, choose **More → Mark in progress** on the task to pin its name
 above Anchor. This marker stays visible when the list is collapsed, without a
 timer or mode switch. Complete the task or use **Clear in progress** to remove it.
 
 Task actions include subtasks, moving to Inbox, and deleting with confirmation. Start/Pause and interruption actions appear only in Focus mode. Capture does not choose the companion mode.
 
-In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. Controls and opened trays share one panel; opening Activity replaces the summary instead of repeating it. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
+In Task list mode, **Tasks** expands/collapses up to three compact rows; **All tasks** opens the full manager. With a pet enabled, controls start hidden: click the pet to show or hide the shortcut toolbar. Active agent status stays visible in one compact line even when the toolbar and lists are closed. The avatar sits beside the status and controls inside the same header, with no empty row above. Controls and opened trays share one panel; opening Activity replaces the summary instead of repeating it. Without a pet, the regular compact panel remains. The default avatar size is 48 pixels and the default panel width is 340 pixels. Adjust **Panel width** in Settings from 280 to 440 pixels; **Show pet** and **Pet size** are independent settings.
 
 The current date stays visible. **Tasks** opens your task list; **Activity** opens
 BB, Codex, and Claude threads. These are separate lists. Use **+** to add a task
@@ -79,6 +79,10 @@ focus-anchor --status        # Current task
 focus-anchor --week          # Completed tasks this week
 focus-anchor --export today  # Markdown: today, week, or all
 ```
+
+## Task images
+
+Use **Add image** in New task or Edit task, or paste a screenshot with **Ctrl+V** while the editor is focused. PNG, JPEG, and WebP are supported, up to six images of 10 MB each. Click a thumbnail to view it and use Remove to discard it. Images are saved with the task; Cancel leaves the saved attachments unchanged. Images stay in the SQLite database and its backups, without external file paths to maintain.
 
 ## Pets
 

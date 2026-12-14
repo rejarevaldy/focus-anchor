@@ -91,6 +91,7 @@ fn main() {
             commands::toggle_pet,
             commands::open_window,
             commands::capture_task,
+            commands::task_images,
             commands::get_task,
             commands::active_task,
             commands::update_task,

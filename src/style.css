@@ -148,3 +148,9 @@ button.fa-btn-primary:active { background-color: #c9c9cf; }
 .companion-panel .pet-controls { padding: 5px 7px; }
 .companion-panel .pet-controls button { border-color: transparent; background-color: transparent; }
 .companion-panel .pet-controls button:hover { background-color: #222a36; }
+
+.companion-head { padding: 4px 6px; }
+.companion-panel .pet-controls { padding: 2px 0; }
+.companion-panel .live-agent { padding: 3px 0; }
+.companion-panel .compact-task { padding: 8px 10px; }
+.companion-panel .pet-stack-card { padding: 7px 10px; }

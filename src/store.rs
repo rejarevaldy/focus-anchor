@@ -84,6 +84,30 @@ pub fn thread_id(raw: &str) -> Option<String> {
     (id.len() > 4 && id.len() < 200).then_some(id)
 }
 impl Store {
+    pub fn task_images(&self, id: i64) -> Result<Vec<focus_anchor_core::attachments::TaskImage>> {
+        focus_anchor_core::attachments::list(&self.conn, id).map_err(Into::into)
+    }
+    pub fn with_images<T>(
+        &mut self,
+        images: &[focus_anchor_core::attachments::TaskImage],
+        action: impl FnOnce(&mut Self) -> Result<(i64, T)>,
+    ) -> Result<T> {
+        focus_anchor_core::attachments::validate(images)
+            .map_err(rusqlite::Error::InvalidParameterName)?;
+        self.conn.execute_batch("SAVEPOINT task_image_edit")?;
+        let result = action(self).and_then(|(id, value)| {
+            focus_anchor_core::attachments::replace(&self.conn, id, images)?;
+            self.conn.execute_batch("RELEASE task_image_edit")?;
+            Ok(value)
+        });
+        if result.is_err() {
+            let _ = self
+                .conn
+                .execute_batch("ROLLBACK TO task_image_edit; RELEASE task_image_edit");
+        }
+        result
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -158,6 +182,7 @@ impl Store {
             )?;
         }
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        focus_anchor_core::attachments::init(&conn)?;
         Ok(Self { conn })
     }
     pub fn schedule_task(&self, id: i64, date: &str) -> Result<()> {
@@ -265,7 +290,7 @@ impl Store {
             "inbox"
         };
         let kind = if kind == "major" { "major" } else { "support" };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         if interrupt && let Some(previous) = previous {
             tx.execute(
                 "INSERT INTO interrupt_stack(task_id,created_at) VALUES(?1,?2)",
@@ -671,5 +696,22 @@ mod tests {
         assert_eq!(s.active().unwrap().unwrap().id, work);
         s.rotate().unwrap();
         assert!(s.get(work).unwrap().is_some());
+    }
+    #[test]
+    fn task_image_edit_can_create_and_roll_back_interruptions() {
+        let mut store = Store::memory().unwrap();
+        let first = store
+            .with_images(&[], |store| {
+                let id = store.add("First", "support", "today", "", "", "", false)?;
+                Ok((id, id))
+            })
+            .unwrap();
+        let failed: Result<()> = store.with_images(&[], |store| {
+            store.add("Draft interruption", "support", "today", "", "", "", true)?;
+            Err("cancelled".into())
+        });
+        assert!(failed.is_err());
+        assert_eq!(store.active().unwrap().unwrap().id, first);
+        assert_eq!(store.list("today").unwrap().len(), 1);
     }
 }

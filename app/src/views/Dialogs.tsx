@@ -1,5 +1,6 @@
 import { For, Show, createResource, createSignal, type JSX } from "solid-js";
 import { call, win, type Task, type TaskCard } from "../api";
+import TaskImages,{type TaskImage} from "./TaskImages";
 import { t } from "../i18n";
 import { Btn, autoGrow, useEscape, useFitWindow } from "../ui";
 
@@ -151,6 +152,9 @@ export function Notes(props: { params: Record<string, string> }) {
 export function EditTask(props: { params: Record<string, string> }) {
   const id = Number(props.params.task_id);
   const [task] = createResource(() => call<TaskCard | null>("get_task", { id }));
+  const [imageBusy,setImageBusy]=createSignal(false);
+  const [images,setImages]=createSignal<TaskImage[]>([]);
+  const [loadedImages]=createResource(async()=>{const result=await call<TaskImage[]>("task_images",{id});setImages(result);return true;});
   const [settings]=createResource(()=>call<{settings:Record<string,string>}>("settings_view"));
   const focusMode=()=>!!settings()&&settings()!.settings.companion_mode!=="tasks";
   const [kind, setKind] = createSignal<string | null>(null);
@@ -159,13 +163,13 @@ export function EditTask(props: { params: Record<string, string> }) {
   const v: Record<string, string> = {};
   const save = async () => {
     const tk = task();
-    if (!tk||saving()) return;
+    if (!tk||saving()||imageBusy()||!loadedImages()) return;
     if(!(v.title??tk.title).trim()){setError("Enter a task title to continue.");return;}
     const due=v.due??tk.due_time;
     if(due&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(due)){setError("Enter the due time as HH:MM, for example 14:00.");return;}
     setSaving(true);setError("");
     try {
-      await call("update_task", {id,title:(v.title??tk.title).trim(),kind:kind()??tk.kind,next_step:v.step??tk.next_step,due_time:due,scheduled_date:v.date??tk.scheduled_date,description:v.desc??tk.description});
+      await call("update_task", {id,images:images(),title:(v.title??tk.title).trim(),kind:kind()??tk.kind,next_step:v.step??tk.next_step,due_time:due,scheduled_date:v.date??tk.scheduled_date,description:v.desc??tk.description});
       await win.close();
     }catch(error){setError(String(error));}finally{setSaving(false);}
   };
@@ -178,7 +182,8 @@ export function EditTask(props: { params: Record<string, string> }) {
     <label class="form-field" for="edit-step"><span class="field-label">Next step</span><input id="edit-step" class="input" placeholder="A small action to help you get started" value={task()!.next_step} onInput={e=>(v.step=e.currentTarget.value)}/></label>
     <label class="form-field" for="edit-due"><span class="field-label">Due time · optional</span><input id="edit-due" class="input" type="time" value={task()!.due_time} onInput={e=>(v.due=e.currentTarget.value)}/></label>
     <label class="form-field" for="edit-notes"><span class="field-label">Notes</span><textarea id="edit-notes" ref={el=>autoGrow(el,76,140)} class="textarea" value={task()!.description} onInput={e=>(v.desc=e.currentTarget.value)}/></label>
+    <Show when={loadedImages()} fallback={<p class="field-help">{loadedImages.error?"Unable to load images. Reopen this task to try again.":"Loading images…"}</p>}><TaskImages images={images()} onChange={setImages} disabled={saving()} onBusyChange={setImageBusy}/></Show>
     <Show when={error()}><div class="form-error" role="alert">{error()}</div></Show>
-    <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" label={saving()?"Saving…":"Save changes"} disabled={saving()} onClick={()=>void save()}/></div>
+    <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" label={saving()?"Saving…":"Save changes"} disabled={saving()||imageBusy()||!loadedImages()} onClick={()=>void save()}/></div>
   </Dialog></Show>;
 }

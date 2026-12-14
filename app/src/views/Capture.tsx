@@ -1,6 +1,7 @@
 import { Show, createResource, createSignal, onMount } from "solid-js";
 import { call, win } from "../api";
 import { Btn, Icon, Keys, autoGrow, useEscape, useFitWindow } from "../ui";
+import TaskImages,{type TaskImage} from "./TaskImages";
 import { localDate } from "./Calendar";
 
 export default function Capture(props: { params: Record<string, string> }) {
@@ -16,6 +17,8 @@ export default function Capture(props: { params: Record<string, string> }) {
   const [inbox, setInbox] = createSignal(!sela() && (props.params.date??localDate()) > localDate());
   const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [imageBusy,setImageBusy]=createSignal(false);
+  const [images,setImages]=createSignal<TaskImage[]>([]);
   const [details, setDetails] = createSignal(false);
   let panel: HTMLDivElement | undefined;
   let titleInput: HTMLInputElement | undefined;
@@ -25,7 +28,7 @@ export default function Capture(props: { params: Record<string, string> }) {
   onMount(() => setTimeout(() => titleInput?.focus(), 30));
 
   const commit = async (asSela: boolean) => {
-    if (saving()) return;
+    if (saving()||imageBusy()) return;
     setError("");
     if (!title().trim()) {
       setError("Enter a task title to continue.");
@@ -43,7 +46,7 @@ export default function Capture(props: { params: Record<string, string> }) {
       await call("capture_task", {
         title: title().trim(), kind: kind(), next_step: step().trim(),
         due_time: due().trim(), description: desc().trim(),
-        as_sela: focusMode() && (asSela || sela()), to_inbox: inbox(), scheduled_date: date(),
+        images:images(), as_sela: focusMode() && (asSela || sela()), to_inbox: inbox(), scheduled_date: date(),
       });
       await win.close();
     } catch (error) { setError(String(error)); }
@@ -84,8 +87,9 @@ export default function Capture(props: { params: Record<string, string> }) {
           <label class="form-field" for="task-notes"><span class="field-label">Notes</span><textarea id="task-notes" ref={el=>autoGrow(el,68,140)} class="textarea" value={desc()} onInput={e=>setDesc(e.currentTarget.value)}/></label>
         </div>
       </details>
+      <TaskImages images={images()} onChange={setImages} disabled={saving()} onBusyChange={setImageBusy}/>
       <Show when={error()}><div id="task-error" class="form-error" role="alert">{error()}</div></Show>
-      <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" icon={sela()?"play":"plus"} disabled={saving()} label={saving()?"Saving…":sela()?"Start task":"Add task"} onClick={()=>void commit(sela())}/></div>
+      <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" icon={sela()?"play":"plus"} disabled={saving()||imageBusy()} label={saving()?"Saving…":sela()?"Start task":"Add task"} onClick={()=>void commit(sela())}/></div>
       <Keys items={[["Enter",sela()?"Start":"Add task"],["Esc","Cancel"]]}/>
     </div>
   );

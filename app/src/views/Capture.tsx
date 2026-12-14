@@ -1,6 +1,6 @@
 import { Show, createResource, createSignal, onMount } from "solid-js";
 import { call, win } from "../api";
-import { Btn, Icon, Keys, autoGrow, useEscape, useFitWindow } from "../ui";
+import { Btn, autoGrow, useEscape, useFitWindow } from "../ui";
 import TaskImages,{type TaskImage} from "./TaskImages";
 import { localDate } from "./Calendar";
 
@@ -23,7 +23,8 @@ export default function Capture(props: { params: Record<string, string> }) {
   let panel: HTMLDivElement | undefined;
   let titleInput: HTMLInputElement | undefined;
   let dueInput: HTMLInputElement | undefined;
-  useFitWindow(() => panel, { width: 480, center: true });
+  let notesInput: HTMLTextAreaElement | undefined;
+  useFitWindow(() => panel, { width: 460, center: true });
   useEscape(() => { if (!saving()) void win.close(); });
   onMount(() => setTimeout(() => titleInput?.focus(), 30));
 
@@ -59,14 +60,10 @@ export default function Capture(props: { params: Record<string, string> }) {
     }
   };
   return (
-    <div ref={panel} class="panel dialog task-editor" style={{ width: "480px" }} onKeyDown={onKey}>
-      <div class="dialog-head task-intro">
-        <Icon name={sela() ? "zap" : "list"} size={22}/>
-        <div class="col"><span class="title">{sela() ? "Handle something urgent" : "What do you want to work on?"}</span>
-          <span class="faint">{sela() ? "Your current task will wait until you finish this one." : "Keep it small. You can add details later."}</span></div>
-      </div>
+    <div ref={panel} class="panel dialog task-editor" style={{ width: "460px" }} onKeyDown={onKey}>
+      <div class="dialog-head task-intro"><span class="title">{sela()?"Interrupt task":"New task"}</span></div>
       <label class="form-field" for="task-title"><span class="field-label">Task title</span>
-        <input ref={titleInput} id="task-title" class={`input large ${error() && !title().trim() ? "invalid" : ""}`} aria-invalid={!!error() && !title().trim()} aria-describedby={error() ? "task-error" : undefined} placeholder="e.g. Review the release checklist" value={title()} onInput={e => { setTitle(e.currentTarget.value); setError(""); }}/>
+        <input ref={titleInput} id="task-title" class={`input large ${error() && !title().trim() ? "invalid" : ""}`} aria-invalid={!!error() && !title().trim()} aria-describedby={error() ? "task-error" : undefined} placeholder="Task title" value={title()} onInput={e => { setTitle(e.currentTarget.value); setError(""); }}/>
       </label>
       <div class={focusMode()?"form-columns":"col"}>
 <Show when={focusMode()}>        <label class="form-field" for="task-type"><span class="field-label">Task size</span>
@@ -74,23 +71,21 @@ export default function Capture(props: { params: Record<string, string> }) {
           <span class="field-help">Quick win or a longer block of work.</span></label>
 </Show>        <label class="form-field" for="task-queue"><span class="field-label">Add to</span>
           <select id="task-queue" class="select" value={inbox()?"inbox":"today"} disabled={sela()} onChange={e=>setInbox(e.currentTarget.value==="inbox")}><option value="today">Today</option><option value="inbox">Inbox · later</option></select>
-          <span class="field-help">Today to work on it; Inbox to save for later.</span></label>
+          </label>
       </div>
       <label class="form-field" for="task-date"><span class="field-label">Scheduled date</span>
         <div class="row"><input id="task-date" class="input" type="date" value={date()} onInput={e=>{setDate(e.currentTarget.value);if(!sela()&&e.currentTarget.value>localDate())setInbox(true);}}/><Btn label="Today" onClick={()=>setDate(localDate())}/></div>
-        <span class="field-help">Future tasks go to Inbox and appear on your calendar.</span></label>
+        </label>
+      <div class="form-field"><label class="field-label" for="task-notes">Notes</label><div class="notes-editor"><textarea id="task-notes" ref={el=>{notesInput=el;autoGrow(el,64,140);}} class="textarea" value={desc()} onInput={e=>setDesc(e.currentTarget.value)}/><TaskImages images={images()} onChange={setImages} disabled={saving()} editor={()=>notesInput} onBusyChange={setImageBusy}/></div><span class="field-help">Write a note or paste an image · Ctrl+V</span></div>
       <details class="form-details" open={details()} onToggle={e=>setDetails(e.currentTarget.open)}>
-        <summary>More details <span class="faint">· optional</span></summary>
+        <summary>More details</summary>
         <div class="col">
-          <label class="form-field" for="task-step"><span class="field-label">Next step</span><input id="task-step" class="input" placeholder="e.g. Open the checklist and review the first item" value={step()} onInput={e=>setStep(e.currentTarget.value)}/><span class="field-help">A small action to help you get started.</span></label>
-          <label class="form-field" for="task-due"><span class="field-label">Due time</span><input ref={dueInput} id="task-due" class="input" type="time" value={due()} onInput={e=>setDue(e.currentTarget.value)}/><span class="field-help">Optional, in 24-hour format.</span></label>
-          <label class="form-field" for="task-notes"><span class="field-label">Notes</span><textarea id="task-notes" ref={el=>autoGrow(el,68,140)} class="textarea" value={desc()} onInput={e=>setDesc(e.currentTarget.value)}/></label>
+          <label class="form-field" for="task-step"><span class="field-label">Next step</span><input id="task-step" class="input" placeholder="Next action" value={step()} onInput={e=>setStep(e.currentTarget.value)}/></label>
+          <label class="form-field" for="task-due"><span class="field-label">Due time</span><input ref={dueInput} id="task-due" class="input" type="time" value={due()} onInput={e=>setDue(e.currentTarget.value)}/></label>
         </div>
       </details>
-      <TaskImages images={images()} onChange={setImages} disabled={saving()} onBusyChange={setImageBusy}/>
       <Show when={error()}><div id="task-error" class="form-error" role="alert">{error()}</div></Show>
-      <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" icon={sela()?"play":"plus"} disabled={saving()||imageBusy()} label={saving()?"Saving…":sela()?"Start task":"Add task"} onClick={()=>void commit(sela())}/></div>
-      <Keys items={[["Enter",sela()?"Start":"Add task"],["Esc","Cancel"]]}/>
+      <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" title="Save task · Ctrl+Enter" icon={sela()?"play":"plus"} disabled={saving()||imageBusy()} label={saving()?"Saving…":sela()?"Start task":"Add task"} onClick={()=>void commit(sela())}/></div>
     </div>
   );
 }

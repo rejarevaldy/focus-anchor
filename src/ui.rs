@@ -1772,43 +1772,17 @@ impl View {
         let area = dialog.content_area();
         area.set_spacing(10);
         let heading = gtk::Box::new(Horizontal, 10);
-        heading.pack_start(
-            &gtk::Image::from_icon_name(
-                Some(if interrupt {
-                    "media-playback-start-symbolic"
-                } else {
-                    "view-list-symbolic"
-                }),
-                gtk::IconSize::LargeToolbar,
-            ),
-            false,
-            false,
-            0,
-        );
         let intro = gtk::Box::new(Vertical, 3);
         intro.pack_start(
             &label(
                 if interrupt {
-                    "Handle something urgent"
+                    "Interrupt task"
                 } else if id.is_some() {
                     "Edit task"
                 } else {
-                    "What do you want to work on?"
+                    "New task"
                 },
                 "panel-heading",
-            ),
-            false,
-            false,
-            0,
-        );
-        intro.pack_start(
-            &label(
-                if interrupt {
-                    "Your current task will wait until you finish this one."
-                } else {
-                    "Keep it small. You can add details later."
-                },
-                "field-hint",
             ),
             false,
             false,
@@ -1821,7 +1795,7 @@ impl View {
         title.set_placeholder_text(Some("e.g. Review the release checklist"));
         title.set_activates_default(true);
         let step = gtk::Entry::new();
-        step.set_placeholder_text(Some("e.g. Open the checklist and review the first item"));
+        step.set_placeholder_text(Some("Next action"));
         step.set_activates_default(true);
         let due = gtk::Entry::new();
         due.set_placeholder_text(Some("HH:MM"));
@@ -1849,7 +1823,7 @@ impl View {
         description.set_bottom_margin(8);
         description.set_left_margin(8);
         description.set_right_margin(8);
-        description.set_size_request(-1, 76);
+        description.set_size_request(-1, 64);
         if let Some(task) = &existing {
             title.set_text(&task.title);
             step.set_text(&task.next_step);
@@ -1878,27 +1852,9 @@ impl View {
         let choices = gtk::Box::new(Horizontal, 12);
         choices.set_homogeneous(true);
         if self.is_focus_mode() {
-            choices.pack_start(
-                &form_field(
-                    "Task size",
-                    &kind,
-                    Some("Quick win or a longer block of work."),
-                ),
-                true,
-                true,
-                0,
-            );
+            choices.pack_start(&form_field("Task size", &kind, None), true, true, 0);
         }
-        choices.pack_start(
-            &form_field(
-                "Add to",
-                &bucket,
-                Some("Today to work on it; Inbox to save for later."),
-            ),
-            true,
-            true,
-            0,
-        );
+        choices.pack_start(&form_field("Add to", &bucket, None), true, true, 0);
         bucket.set_sensitive(id.is_none() && !interrupt);
         if interrupt {
             bucket.set_active_id(Some("today"));
@@ -1933,56 +1889,35 @@ impl View {
             close.popdown();
         });
         dates.pack_start(&picker, false, false, 0);
-        let today = button("Today", "fa-btn");
-        let entry = date.clone();
-        today.connect_clicked(move |_| entry.set_text(&focus_anchor_core::calendar::today()));
-        dates.pack_start(&today, false, false, 0);
+        area.pack_start(&form_field("Scheduled date", &dates, None), false, false, 0);
+        let details = gtk::Expander::new(Some("More details · optional"));
+        let fields = gtk::Box::new(Vertical, 8);
+        fields.set_margin_top(6);
+        fields.pack_start(&form_field("Next step", &step, None), false, false, 0);
+        fields.pack_start(&form_field("Due time", &due, None), false, false, 0);
+        details.add(&fields);
+        details.set_expanded(
+            existing
+                .as_ref()
+                .is_some_and(|t| !t.next_step.is_empty() || !t.due_time.is_empty()),
+        );
+        let image_picker =
+            crate::task_images::ImagePicker::new(&dialog, &description, initial_images);
+        let notes = gtk::Box::new(Vertical, 4);
+        class(&notes, "notes-editor");
+        notes.pack_start(&scroll(&description), false, false, 0);
+        notes.pack_start(&image_picker.widget, false, false, 0);
         area.pack_start(
             &form_field(
-                "Scheduled date",
-                &dates,
-                Some("Future tasks go to Inbox and appear on your calendar."),
+                "Notes",
+                &notes,
+                Some("Write a note or paste an image · Ctrl+V"),
             ),
             false,
             false,
             0,
         );
-        let details = gtk::Expander::new(Some("More details · optional"));
-        let fields = gtk::Box::new(Vertical, 12);
-        fields.set_margin_top(12);
-        fields.pack_start(
-            &form_field(
-                "Next step",
-                &step,
-                Some("A small action to help you get started."),
-            ),
-            false,
-            false,
-            0,
-        );
-        fields.pack_start(
-            &form_field(
-                "Due time",
-                &due,
-                Some("Optional, in 24-hour format. For example, 14:00."),
-            ),
-            false,
-            false,
-            0,
-        );
-        fields.pack_start(
-            &form_field("Notes", &scroll(&description), None),
-            false,
-            false,
-            0,
-        );
-        details.add(&fields);
-        details.set_expanded(existing.as_ref().is_some_and(|t| {
-            !t.next_step.is_empty() || !t.due_time.is_empty() || !t.description.is_empty()
-        }));
         area.pack_start(&details, false, false, 0);
-        let image_picker = crate::task_images::ImagePicker::new(&dialog, initial_images);
-        area.pack_start(&image_picker.widget, false, false, 0);
         let error = label("", "form-error");
         error.set_line_wrap(true);
         error.set_ellipsize(pango::EllipsizeMode::None);
@@ -2016,6 +1951,18 @@ impl View {
         body.set_max_content_height(available);
         body.add(&form);
         area.pack_start(&body, true, true, 0);
+        dialog.connect_key_press_event(|dialog, event| {
+            if event.state().contains(gdk::ModifierType::CONTROL_MASK)
+                && matches!(
+                    event.keyval(),
+                    gdk::keys::constants::Return | gdk::keys::constants::KP_Enter
+                )
+            {
+                dialog.response(gtk::ResponseType::Accept);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
         dialog.show_all();
         title.grab_focus();
         while dialog.run() == gtk::ResponseType::Accept {
@@ -3864,6 +3811,13 @@ impl View {
                         false,
                     ));
                 }
+                fn notes_view(widget: &gtk::Widget) -> Option<gtk::TextView> {
+                    widget.downcast_ref::<gtk::TextView>().cloned().or_else(|| {
+                        widget
+                            .downcast_ref::<gtk::Container>()
+                            .and_then(|container| container.children().iter().find_map(notes_view))
+                    })
+                }
                 let image_task = v.store.borrow().list("today").unwrap()[0].id;
                 let image_capture = dir.join("task-images.png");
                 glib::timeout_add_local_once(Duration::from_millis(150), move || {
@@ -3881,8 +3835,8 @@ impl View {
                             .unwrap();
                             image.fill(0x2fa7e8ff);
                             gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_image(&image);
-                            if let Some(paste) = quick_button(dialog.upcast_ref(), "Paste image") {
-                                paste.emit_clicked();
+                            if let Some(notes) = notes_view(dialog.upcast_ref()) {
+                                notes.emit_by_name::<()>("paste-clipboard", &[]);
                             }
                             let path = image_capture.clone();
                             glib::timeout_add_local_once(Duration::from_millis(100), move || {
@@ -3899,6 +3853,33 @@ impl View {
                         .borrow()
                         .task_images(image_task)
                         .is_ok_and(|images| images.len() == 1 && images[0].mime == "image/png"),
+                ));
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("Edit task")
+                        {
+                            gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text("Pasted note");
+                            if let Some(notes) = notes_view(dialog.upcast_ref()) {
+                                notes.emit_by_name::<()>("paste-clipboard", &[]);
+                            }
+                            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                                dialog.response(gtk::ResponseType::Accept)
+                            });
+                        }
+                    }
+                });
+                v.edit_task(Some(image_task), false);
+                checks.push((
+                    "Text paste in Notes preserves its image",
+                    v.store
+                        .borrow()
+                        .get(image_task)
+                        .unwrap()
+                        .unwrap()
+                        .description
+                        .contains("Pasted note")
+                        && v.store.borrow().task_images(image_task).unwrap().len() == 1,
                 ));
                 for save in [false, true] {
                     glib::timeout_add_local_once(Duration::from_millis(150), move || {

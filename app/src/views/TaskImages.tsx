@@ -6,9 +6,9 @@ function Thumbnail(props:{image:TaskImage;remove:()=>void;open:(url:string)=>voi
  onCleanup(()=>URL.revokeObjectURL(url));
  return <div class="task-image"><button type="button" title={`View ${props.image.name}`} onClick={()=>props.open(url)}><img src={url} alt={props.image.name}/></button><Btn label="Remove" variant="ghost" disabled={props.disabled} onClick={props.remove}/></div>;
 }
-export default function TaskImages(props:{images:TaskImage[];onChange:(images:TaskImage[])=>void;disabled:boolean;onBusyChange?:(busy:boolean)=>void}){
+export default function TaskImages(props:{images:TaskImage[];onChange:(images:TaskImage[])=>void;disabled:boolean;editor:()=>HTMLTextAreaElement|undefined;onBusyChange?:(busy:boolean)=>void}){
  const [error,setError]=createSignal("");const [loading,setLoading]=createSignal(false);const [zoom,setZoom]=createSignal("");
- let input:HTMLInputElement|undefined;
+ let editor:HTMLTextAreaElement|undefined;
  const add=async(files:File[])=>{
   if(props.disabled||loading())return;
   setError("");setLoading(true);props.onBusyChange?.(true);
@@ -25,7 +25,7 @@ export default function TaskImages(props:{images:TaskImage[];onChange:(images:Ta
  };
  const paste=(event:ClipboardEvent)=>{const files=Array.from(event.clipboardData?.files??[]).filter(file=>file.type.startsWith("image/"));if(files.length){event.preventDefault();void add(files);}};
  const key=(event:KeyboardEvent)=>{if(zoom()&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();setZoom("");}};
- onMount(()=>{window.addEventListener("paste",paste);window.addEventListener("keydown",key,true);});
- onCleanup(()=>{window.removeEventListener("paste",paste);window.removeEventListener("keydown",key,true);});
- return <div class="task-images"><div class="row"><Btn icon="plus" label={loading()?"Loading…":"Add image"} disabled={props.disabled||loading()} onClick={()=>input?.click()}/><span class="field-help">or paste a screenshot · Ctrl+V</span></div><input ref={input} hidden type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={event=>{void add(Array.from(event.currentTarget.files??[]));event.currentTarget.value="";}}/><Show when={error()}><div class="form-error" role="alert">{error()}</div></Show><div class="task-image-strip"><For each={props.images}>{(image,index)=><Thumbnail image={image} open={setZoom} remove={()=>props.onChange(props.images.filter((_,i)=>i!==index()))} disabled={props.disabled}/>}</For></div><Show when={zoom()}><div class="task-image-lightbox" role="dialog" aria-modal="true" aria-label="Image preview" onClick={()=>setZoom("")}><Btn label="Close preview" onClick={()=>setZoom("")}/><img src={zoom()} alt="Task attachment"/></div></Show></div>;
+ onMount(()=>{editor=props.editor();editor?.addEventListener("paste",paste);window.addEventListener("keydown",key,true);});
+ onCleanup(()=>{editor?.removeEventListener("paste",paste);window.removeEventListener("keydown",key,true);});
+ return <div class="task-images" classList={{"has-images":props.images.length>0}}><Show when={loading()}><span class="field-help">Loading image…</span></Show><Show when={error()}><div class="form-error" role="alert">{error()}</div></Show><div class="task-image-strip"><For each={props.images}>{(image,index)=><Thumbnail image={image} open={setZoom} remove={()=>props.onChange(props.images.filter((_,i)=>i!==index()))} disabled={props.disabled}/>}</For></div><Show when={zoom()}><div class="task-image-lightbox" role="dialog" aria-modal="true" aria-label="Image preview" onClick={()=>setZoom("")}><Btn label="Close preview" onClick={()=>setZoom("")}/><img src={zoom()} alt="Task attachment"/></div></Show></div>;
 }

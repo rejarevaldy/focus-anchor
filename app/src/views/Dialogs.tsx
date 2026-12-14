@@ -160,6 +160,7 @@ export function EditTask(props: { params: Record<string, string> }) {
   const [kind, setKind] = createSignal<string | null>(null);
   const [error,setError]=createSignal("");
   const [saving,setSaving]=createSignal(false);
+  let notesInput: HTMLTextAreaElement|undefined;
   const v: Record<string, string> = {};
   const save = async () => {
     const tk = task();
@@ -173,16 +174,17 @@ export function EditTask(props: { params: Record<string, string> }) {
       await win.close();
     }catch(error){setError(String(error));}finally{setSaving(false);}
   };
-  return <Show when={task()}><Dialog width={480} title="Edit task" heading="Update the plan without losing your place." onEnter={()=>void save()}>
+  return <Show when={task()}><Dialog width={460} title="Edit task" onEnter={()=>void save()}>
     <label class="form-field" for="edit-title"><span class="field-label">Task title</span><input id="edit-title" ref={focusSoon} class="input large" value={task()!.title} onInput={e=>(v.title=e.currentTarget.value)}/></label>
     <div class={focusMode()?"form-columns":"col"}>
 <Show when={focusMode()}>      <label class="form-field" for="edit-kind"><span class="field-label">Task size</span><select id="edit-kind" class="select" value={kind()??task()!.kind} onChange={e=>setKind(e.currentTarget.value)}><option value="support">Quick task</option><option value="major">Larger task</option></select></label></Show>
       <label class="form-field" for="edit-date"><span class="field-label">Scheduled date</span><input id="edit-date" class="input" type="date" value={task()!.scheduled_date} onInput={e=>(v.date=e.currentTarget.value)}/></label>
     </div>
-    <label class="form-field" for="edit-step"><span class="field-label">Next step</span><input id="edit-step" class="input" placeholder="A small action to help you get started" value={task()!.next_step} onInput={e=>(v.step=e.currentTarget.value)}/></label>
+    <div class="form-field"><label class="field-label" for="edit-notes">Notes</label><div class="notes-editor"><textarea id="edit-notes" ref={el=>{notesInput=el;autoGrow(el,64,140);}} class="textarea" value={task()!.description} onInput={e=>(v.desc=e.currentTarget.value)}/><Show when={loadedImages()} fallback={<span class="field-help">{loadedImages.error?"Unable to load images. Reopen this task to try again.":"Loading images…"}</span>}><TaskImages images={images()} onChange={setImages} disabled={saving()} editor={()=>notesInput} onBusyChange={setImageBusy}/></Show></div><span class="field-help">Write a note or paste an image · Ctrl+V</span></div>
+    <details class="capture-details" open={!!(task()!.next_step||task()!.due_time)}><summary>More details</summary><div class="col">
+    <label class="form-field" for="edit-step"><span class="field-label">Next step</span><input id="edit-step" class="input" placeholder="Next action" value={task()!.next_step} onInput={e=>(v.step=e.currentTarget.value)}/></label>
     <label class="form-field" for="edit-due"><span class="field-label">Due time · optional</span><input id="edit-due" class="input" type="time" value={task()!.due_time} onInput={e=>(v.due=e.currentTarget.value)}/></label>
-    <label class="form-field" for="edit-notes"><span class="field-label">Notes</span><textarea id="edit-notes" ref={el=>autoGrow(el,76,140)} class="textarea" value={task()!.description} onInput={e=>(v.desc=e.currentTarget.value)}/></label>
-    <Show when={loadedImages()} fallback={<p class="field-help">{loadedImages.error?"Unable to load images. Reopen this task to try again.":"Loading images…"}</p>}><TaskImages images={images()} onChange={setImages} disabled={saving()} onBusyChange={setImageBusy}/></Show>
+    </div></details>
     <Show when={error()}><div class="form-error" role="alert">{error()}</div></Show>
     <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" label={saving()?"Saving…":"Save changes"} disabled={saving()||imageBusy()||!loadedImages()} onClick={()=>void save()}/></div>
   </Dialog></Show>;

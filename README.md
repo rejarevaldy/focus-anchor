@@ -14,7 +14,7 @@ Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has
 
 Shortcuts while Anchor is focused: Ctrl+N Add task, Ctrl+1 Tasks, Ctrl+2 Activity, Ctrl+3 Calendar, Ctrl+, Settings, Escape collapse/close.
 
-New tasks need only a title. Optional details and image attachments can be added later. Existing task databases, subtasks, linked threads, notes, calendar dates, and exports are preserved. Legacy pet packages are left untouched but no longer rendered by the app.
+New tasks need only a title. Notes is always visible; Next step and Due time live in More details. Existing task databases, subtasks, linked threads, notes, calendar dates, and exports are preserved. Legacy pet packages are left untouched but no longer rendered by the app.
 
 ## Install a release
 
@@ -50,7 +50,7 @@ focus-anchor --export today  # Markdown: today, week, or all
 
 ## Task images
 
-Use **Add image** in New task or Edit task, or paste a screenshot with **Ctrl+V** while the editor is focused. PNG, JPEG, and WebP are supported, up to six images of 10 MB each. Click a thumbnail to view it and use Remove to discard it. Images are saved with the task; Cancel leaves the saved attachments unchanged. Images stay in the SQLite database and its backups, without external file paths to maintain.
+Click **Notes** in New task or Edit task and paste an image with **Ctrl+V**. Text and image previews share the same Notes area; there are no separate image-upload controls. PNG, JPEG, and WebP are supported, up to six images of 10 MB each. Click a thumbnail to view it and use Remove to discard it. Plain-text paste still works normally. Ctrl+Enter saves the task. Images are saved with the task; Cancel leaves the saved attachments unchanged. Images stay in the SQLite database and its backups, without external file paths to maintain.
 
 ## Agent activity
 

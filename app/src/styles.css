@@ -260,3 +260,7 @@ button.thread-row:hover { background: var(--surface-2); }
 .anchor-bar > .grow { min-width: 0; font-size: 11px; }
 .anchor-bar .btn.icon { width: 22px; }
 .anchor-bar .companion-navigation .btn { padding: 0 4px; }
+.anchor-bar { border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+.anchor-bar .companion-navigation { border-left: 1px solid var(--border); border-right: 1px solid var(--border); margin: 0 2px; padding: 0 2px; }
+.anchor-bar .companion-navigation .btn + .btn { border-left: 1px solid var(--border); }
+.activity-empty-row { padding: 4px 8px; }

@@ -4,7 +4,7 @@ Lightweight task and focus app written in Rust, with native GTK on Linux and Tau
 
 ## Task management
 
-The floating panel uses one header: Anchor, date, Add task, Tasks, Activity, and More. Tasks and Activity sit beside Add task, with no separate navigation row. Both controls stay visible, with an underline and selected state when their panel is open; click again to collapse. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
+The floating panel uses one header: Anchor, date, Add task, Tasks, Activity, and More. Tasks and Activity sit beside Add task, with no separate navigation row. Thin separators distinguish Add, Tasks, Activity, and the content below. Both controls stay visible, with an underline and selected state when their panel is open; click again to collapse. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
 
 - **Tasks** opens or collapses up to three task rows. The heading reads “2 tasks for today” rather than an unexplained number. Click a task title to open its read-only details: notes, images, dates, subtasks, linked threads, and completion notes. Edit task is a separate action. Done and Edit stay beside each title; More contains the remaining task actions. All tasks opens the full manager.
 - **More** opens All tasks, Activity, Calendar, or Settings. Working status stays visible while agents are active; click it for the active-agent tray.
@@ -57,7 +57,7 @@ Click **Notes** in New task or Edit task and paste an image with **Ctrl+V**. Tex
 
 The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to three active agent rows with provider
 icons, state, and the latest public action. Click again to collapse, or choose
-View all for the searchable Activity tab. Hovering does not open or resize it.
+View all for the searchable Activity tab. An empty tray uses one compact row with “No active agents” and All activity, without a duplicate title or zero count. Hovering does not open or resize it.
 Working uses a small fixed-width character animation; `[?]` needs input and `[!]` failed stay still. Only one primary visible indicator animates. Native Linux reuses its existing UI tick and returns to a one-second idle tick when no animation is visible; the web UI uses CSS and pauses offscreen or hidden. Settings → Animate working indicator disables motion, and desktop/reduced-motion preferences preserve a static `[>]` state. Accessible names stay stable while animation frames change. Keyboard Tab, Enter/Space, Ctrl+1, Ctrl+2, and Escape work without hover-only navigation. Labels and controls in the native Linux app use English.
 
 - **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its

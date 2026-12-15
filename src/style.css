@@ -106,3 +106,7 @@ button.task-title-open:hover { background-color: #1e242e; }
 .companion-panel .hud-shell button.navigation-choice.selected { border-bottom-color: #38bdf8; background-color: #1e242e; color: #e8ecf1; }
 .state-marker.status-waiting { color: #e9a23b; }
 .state-marker.status-error { color: #e5484d; }
+.anchor-heading { border-bottom: 1px solid #2a313d; padding-bottom: 3px; margin-bottom: 2px; }
+.companion-navigation { border-left: 1px solid #2a313d; border-right: 1px solid #2a313d; margin: 0 2px; padding: 0 2px; }
+.companion-panel .hud-shell button.navigation-choice + button.navigation-choice { border-left: 1px solid #2a313d; }
+.activity-footer { padding: 4px 8px; }

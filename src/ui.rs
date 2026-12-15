@@ -252,6 +252,7 @@ impl View {
         let shell = gtk::Box::new(Vertical, 8);
         class(&shell, "hud-shell");
         let mode_bar = gtk::Box::new(Horizontal, 3);
+        class(&mode_bar, "anchor-heading");
         let grip = label("⠿", "drag-grip");
         grip.set_tooltip_text(Some("Drag the pet or this header to move Anchor"));
         let drag_grip = gtk::EventBox::new();
@@ -3152,11 +3153,6 @@ impl View {
         if !self.expanded.get() {
             return;
         }
-        let heading = label(&format!("Active agents · {active}"), "field-label");
-        heading.set_margin_start(10);
-        heading.set_margin_top(10);
-        heading.set_margin_bottom(4);
-        self.pet_cards.pack_start(&heading, false, false, 0);
         let visible = list
             .iter()
             .filter(|session| matches!(session.status.as_str(), "running" | "waiting"))
@@ -3176,10 +3172,6 @@ impl View {
                 0,
             );
         }
-        if active == 0 {
-            self.pet_cards
-                .pack_start(&label("No active agents", "hud-step"), false, false, 10);
-        }
         drop(list);
         let all = button("All activity", "fa-btn-ghost");
         let weak = Rc::downgrade(self);
@@ -3191,8 +3183,14 @@ impl View {
                 v.notebook.set_current_page(Some(3));
             }
         });
-        let footer = gtk::Box::new(Horizontal, 4);
-        footer.pack_start(&all, true, true, 0);
+        let footer = gtk::Box::new(Horizontal, 6);
+        class(&footer, "activity-footer");
+        if active == 0 {
+            footer.pack_start(&label("No active agents", "hud-step"), true, true, 0);
+            footer.pack_end(&all, false, false, 0);
+        } else {
+            footer.pack_start(&all, false, false, 0);
+        }
         let collapse = button("", "fa-btn-ghost");
         collapse.set_image(Some(&gtk::Image::from_icon_name(
             Some("pan-up-symbolic"),
@@ -3206,7 +3204,9 @@ impl View {
                 v.toggle_activity();
             }
         });
-        footer.pack_end(&collapse, false, false, 0);
+        if active > 0 {
+            footer.pack_end(&collapse, false, false, 0);
+        }
         self.pet_cards.pack_start(&footer, false, false, 0);
         for child in self.pet_cards.children() {
             child.show_all();
@@ -3991,6 +3991,17 @@ impl View {
                 system.set_gtk_enable_animations(system_motion);
                 v.activity_motion.set(motion);
 
+                let previous_sessions = v.sessions.borrow().clone();
+                v.sessions.borrow_mut().clear();
+                v.refresh_pet_cards();
+                settle_layout();
+                checks.push((
+                    "Empty Activity uses one compact row without a duplicate heading",
+                    v.pet_cards.children().len() == 1 && v.pet_cards.allocated_height() <= 40,
+                ));
+                let _ = v.screenshot(&dir.join("activity-empty.png"));
+                *v.sessions.borrow_mut() = previous_sessions;
+                v.refresh_pet_cards();
                 checks.push((
                     "BB card has its content",
                     v.pet_cards

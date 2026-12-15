@@ -746,6 +746,7 @@ impl Inner {
         let old_hotkey = self.store.get_setting("capture_hotkey");
         let old_autostart = self.store.get_bool_setting("autostart");
         let allowed = [
+            "activity_animation",
             "companion_mode",
             "companion_width",
             "timebox_minutes",

@@ -69,6 +69,13 @@ fn icon_button(icon: &str, title: &str, style: &str) -> gtk::Button {
 // Render to a fresh surface: older GTK/Cairo versions can abort when reading
 // the cached X11 window surface during a modal dialog's draw cycle.
 fn capture_widget(widget: &impl IsA<gtk::Widget>, path: &Path) -> Result<()> {
+    // Character animation can queue allocation between a test callback and draw.
+    if let Some(container) = widget
+        .toplevel()
+        .and_then(|widget| widget.downcast::<gtk::Container>().ok())
+    {
+        container.check_resize();
+    }
     let size = widget.allocation();
     let scale = widget.scale_factor().max(1);
     let surface = gtk::cairo::ImageSurface::create(
@@ -173,6 +180,10 @@ pub struct View {
     pet_slot: gtk::EventBox,
     shell: gtk::Box,
     heading: gtk::Box,
+    navigation: gtk::Box,
+    working_markers: RefCell<Vec<glib::WeakRef<gtk::Label>>>,
+    activity_motion: Cell<bool>,
+    focus_working: gtk::Label,
     actions: gtk::Box,
     controls_open: Cell<bool>,
     live_status: gtk::Box,
@@ -281,7 +292,14 @@ impl View {
         );
         mode_bar.pack_start(&header_drag, true, true, 0);
         shell.pack_start(&mode_bar, false, false, 0);
-        let top = gtk::Box::new(Horizontal, 10);
+        let navigation = gtk::Box::new(Horizontal, 4);
+        class(&navigation, "companion-navigation");
+        shell.pack_start(&navigation, false, false, 0);
+        let top = gtk::Box::new(Horizontal, 6);
+        let focus_working = label("[ ]", "state-marker");
+        focus_working.set_width_chars(5);
+        focus_working.set_max_width_chars(5);
+        top.pack_start(&focus_working, false, false, 0);
         let title = label("No task selected", "hud-title");
         title.set_max_width_chars(28);
         title.set_hexpand(true);
@@ -314,7 +332,7 @@ impl View {
         let timer_controls = gtk::Box::new(Horizontal, 6);
         timer_controls.set_no_show_all(true);
         shell.pack_start(&timer_controls, false, false, 0);
-        shell.reorder_child(&timer_controls, 2);
+        shell.reorder_child(&timer_controls, 3);
         let toggle = icon_button(
             "media-playback-start-symbolic",
             "Start task",
@@ -512,9 +530,12 @@ impl View {
             "fa-btn-ghost",
         );
         settings_shortcut.set_no_show_all(true);
-        let tasks = icon_button("view-list-symbolic", "Open your task list", "fa-btn");
+        let tasks = gtk::ToggleButton::new().upcast::<gtk::Button>();
+        class(&tasks, "fa-btn");
+        tasks.set_tooltip_text(Some("Show or hide Tasks · Ctrl+1"));
         tasks.set_label("Tasks");
-        let activity = button("", "fa-btn-ghost");
+        let activity = gtk::ToggleButton::new().upcast::<gtk::Button>();
+        class(&activity, "fa-btn-ghost");
         activity.set_image(Some(&gtk::Image::from_icon_name(
             Some("preferences-system-notifications-symbolic"),
             gtk::IconSize::Menu,
@@ -573,6 +594,7 @@ impl View {
         overlay_actions.pack_start(&snooze_button, false, false, 0);
         overlay_box.pack_end(&overlay_actions, false, false, 0);
         let minutes = store.number("timebox_minutes", 25);
+        let activity_motion = store.setting("activity_animation") != "0";
         let show_pet = gtk::CheckButton::with_label("Show pet");
         show_pet.set_active(false);
         let tasks_expanded = prefs["tasksExpanded"] == true;
@@ -605,6 +627,10 @@ impl View {
             pet_slot: event.clone(),
             shell: shell.clone(),
             heading: mode_bar.clone(),
+            navigation,
+            working_markers: RefCell::new(Vec::new()),
+            activity_motion: Cell::new(activity_motion),
+            focus_working,
             actions: actions.clone(),
             controls_open: Cell::new(false),
             live_status,
@@ -754,15 +780,22 @@ impl View {
         });
         actions.pack_end(&settings_shortcut, false, false, 0);
         let weak = Rc::downgrade(&view);
-        tasks.connect_clicked(move |_| {
-            if let Some(v) = weak.upgrade() {
-                if v.is_focus_mode() {
-                    v.show_queue();
-                } else {
-                    v.toggle_tasks();
+        tasks
+            .clone()
+            .downcast::<gtk::ToggleButton>()
+            .unwrap()
+            .connect_toggled(move |button| {
+                if let Some(v) = weak.upgrade() {
+                    if v.is_focus_mode() {
+                        if button.is_active() {
+                            v.show_queue();
+                            button.set_active(false);
+                        }
+                    } else if button.is_active() != v.tasks_expanded.get() {
+                        v.toggle_tasks();
+                    }
                 }
-            }
-        });
+            });
         actions.pack_start(&tasks, false, false, 0);
         let more = gtk::MenuButton::new();
         more.set_label("⋯");
@@ -877,11 +910,17 @@ impl View {
             }
         });
         let weak = Rc::downgrade(&view);
-        view.activity.connect_clicked(move |_| {
-            if let Some(v) = weak.upgrade() {
-                v.toggle_activity();
-            }
-        });
+        view.activity
+            .clone()
+            .downcast::<gtk::ToggleButton>()
+            .unwrap()
+            .connect_toggled(move |button| {
+                if let Some(v) = weak.upgrade()
+                    && button.is_active() != v.expanded.get()
+                {
+                    v.toggle_activity();
+                }
+            });
         let weak = Rc::downgrade(&view);
         view.import.connect_clicked(move |_| {
             if let Some(v) = weak.upgrade() {
@@ -1120,7 +1159,7 @@ impl View {
                 self.title.set_text(
                     &active
                         .as_ref()
-                        .map(|t| format!("[ ] {}", t.title))
+                        .map(|t| t.title.clone())
                         .unwrap_or_else(|| "Ready to focus".into()),
                 );
                 self.step.set_text(
@@ -1257,17 +1296,30 @@ impl View {
         self.compact_date.hide();
         self.settings_shortcut.hide();
         self.add_task.set_label("");
-        for button in [&self.tasks_toggle, &self.add_task] {
-            if button.parent().as_ref() != Some(self.heading.upcast_ref()) {
+        if self.add_task.parent().as_ref() != Some(self.heading.upcast_ref()) {
+            if let Some(parent) = self
+                .add_task
+                .parent()
+                .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+            {
+                parent.remove(&self.add_task);
+            }
+            self.heading.pack_end(&self.add_task, false, false, 0);
+        }
+        for button in [&self.tasks_toggle, &self.activity] {
+            if button.parent().as_ref() != Some(self.navigation.upcast_ref()) {
                 if let Some(parent) = button
                     .parent()
                     .and_then(|widget| widget.downcast::<gtk::Box>().ok())
                 {
                     parent.remove(button);
                 }
-                self.heading.pack_end(button, false, false, 0);
+                button.set_image(None::<&gtk::Image>);
+                class(button, "navigation-choice");
+                self.navigation.pack_start(button, true, true, 0);
             }
         }
+        self.navigation.show_all();
         for child in self.heading.children() {
             child.show_all();
         }
@@ -1449,6 +1501,7 @@ impl View {
                 "Show task list · Ctrl+1"
             }));
         self.task_preview.set_visible(visible);
+        Self::disclosure_state(&self.tasks_toggle, visible);
         if !visible {
             return;
         }
@@ -2548,6 +2601,26 @@ impl View {
             false,
             0,
         );
+        let motion = gtk::CheckButton::with_label("Animate working indicator");
+        motion.set_active(self.activity_motion.get());
+        motion.set_tooltip_text(Some(
+            "Small character animation while working. Respects the desktop animation preference.",
+        ));
+        let weak = Rc::downgrade(self);
+        motion.connect_toggled(move |motion| {
+            if let Some(v) = weak.upgrade() {
+                if let Err(error) = v.store.borrow().set(
+                    "activity_animation",
+                    if motion.is_active() { "1" } else { "0" },
+                ) {
+                    v.fail(error);
+                    return;
+                }
+                v.activity_motion.set(motion.is_active());
+                v.update_working_markers(0);
+            }
+        });
+        page.pack_start(&motion, false, false, 0);
         let focus_fields = gtk::Box::new(Vertical, 10);
         page.pack_start(&focus_fields, false, false, 0);
         let mut fields = vec![];
@@ -2873,22 +2946,7 @@ impl View {
         let body = gtk::Box::new(Vertical, 2);
         body.set_hexpand(true);
         card.pack_start(&body, true, true, 0);
-        let status = label(
-            match kind {
-                "running" => "[>]",
-                "waiting" => "[?]",
-                "error" => "[!]",
-                _ => "[-]",
-            },
-            match kind {
-                "running" => "status-running",
-                "error" => "status-error",
-                "waiting" => "status-waiting",
-                _ => "status-idle",
-            },
-        );
-        class(&status, "state-marker");
-        status.set_tooltip_text(Some(kind));
+        let status = self.working_marker(kind);
         status.set_valign(gtk::Align::Start);
         card.pack_end(&status, false, false, 0);
         class(&card, kind);
@@ -3033,23 +3091,7 @@ impl View {
             class(&summary, "live-agent");
             let row = gtk::Box::new(Horizontal, 6);
             row.pack_start(&crate::icons::source(&session.source), false, false, 0);
-            let marker = label(
-                if session.status == "waiting" {
-                    "[?]"
-                } else {
-                    "[>]"
-                },
-                "state-marker",
-            );
-            let state_name = if session.status == "waiting" {
-                "Needs input"
-            } else {
-                "Working"
-            };
-            marker.set_tooltip_text(Some(state_name));
-            if let Some(accessible) = marker.accessible() {
-                gtk::atk::prelude::AtkObjectExt::set_name(&accessible, state_name);
-            }
+            let marker = self.working_marker(&session.status);
             row.pack_start(&marker, false, false, 0);
             row.reorder_child(&marker, 0);
             let title = label(&session.title, "hud-step");
@@ -3094,6 +3136,7 @@ impl View {
             "Activity · {active} active sessions · Ctrl+2"
         )));
         self.pet_cards.set_visible(self.expanded.get());
+        Self::disclosure_state(&self.activity, self.expanded.get());
         self.panel.set_no_show_all(true);
         self.panel.set_visible(
             self.pet_slot.get_visible()
@@ -3237,16 +3280,6 @@ impl View {
         }
         self.banner.set_visible(!self.banner.text().is_empty());
         let timer = self.timer.borrow();
-        let current_title = self.title.text();
-        if let Some(title) = current_title
-            .strip_prefix("[ ] ")
-            .or_else(|| current_title.strip_prefix("[>] "))
-        {
-            let next = format!("{} {title}", if timer.running { "[>]" } else { "[ ]" });
-            if current_title.as_str() != next {
-                self.title.set_text(&next);
-            }
-        }
         let text = format!("{:02}:{:02}", timer.remaining / 60, timer.remaining % 60);
         if self.time.text().as_str() != text {
             self.time.set_text(&text);
@@ -3579,15 +3612,90 @@ impl View {
         dialog.present();
     }
 
+    fn disclosure_state(button: &gtk::Button, expanded: bool) {
+        if expanded {
+            class(button, "selected");
+        } else {
+            button.style_context().remove_class("selected");
+        }
+        if let Some(toggle) = button.downcast_ref::<gtk::ToggleButton>() {
+            toggle.set_active(expanded);
+        }
+    }
+    fn working_marker(&self, status: &str) -> gtk::Label {
+        let (text, name) = match status {
+            "running" => ("[>]", "Working"),
+            "waiting" => ("[?]", "Needs input"),
+            "error" => ("[!]", "Failed"),
+            _ => ("[-]", "Inactive"),
+        };
+        let marker = label(text, "state-marker");
+        marker.set_width_chars(5);
+        marker.set_max_width_chars(5);
+        marker.set_tooltip_text(Some(name));
+        class(&marker, &format!("status-{status}"));
+        if let Some(accessible) = marker.accessible() {
+            gtk::atk::prelude::AtkObjectExt::set_name(&accessible, name);
+        }
+        if status == "running" {
+            self.working_markers.borrow_mut().push(marker.downgrade());
+        }
+        marker
+    }
+    fn working_motion_enabled(&self) -> bool {
+        self.activity_motion.get()
+            && gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
+    }
+    fn update_working_markers(&self, frame: usize) {
+        let frames = ["[>  ]", "[ > ]", "[  >]", "[ < ]"];
+        let enabled = self.working_motion_enabled();
+        let focus_running = self.timer.borrow().running;
+        let mut primary = focus_running && self.focus_working.is_drawable();
+        let focus_text = if primary && enabled {
+            frames[frame % frames.len()]
+        } else if focus_running {
+            "[>]"
+        } else {
+            "[ ]"
+        };
+        if self.focus_working.text().as_str() != focus_text {
+            self.focus_working.set_text(focus_text);
+        }
+        if let Some(accessible) = self.focus_working.accessible() {
+            gtk::atk::prelude::AtkObjectExt::set_name(
+                &accessible,
+                if focus_running { "Working" } else { "Paused" },
+            );
+        }
+        self.working_markers.borrow_mut().retain(|weak| {
+            let Some(marker) = weak.upgrade() else {
+                return false;
+            };
+            let text = if enabled && !primary && marker.is_drawable() {
+                primary = true;
+                frames[frame % frames.len()]
+            } else {
+                "[>]"
+            };
+            if marker.text().as_str() != text {
+                marker.set_text(text);
+            }
+            true
+        });
+    }
     fn tick_interval(&self) -> Duration {
-        let animated =
-            !self.no_pet
-                && self.pet.is_visible()
-                && self.prefs.borrow()["animate"] != false
-                && self.animation.borrow().as_ref().is_some_and(|animation| {
-                    animation.sprite.frames.iter().any(|row| row.len() > 1)
-                });
-        Duration::from_millis(if animated { 125 } else { 1000 })
+        let visible_work = (self.timer.borrow().running && self.focus_working.is_drawable())
+            || self
+                .working_markers
+                .borrow()
+                .iter()
+                .filter_map(glib::WeakRef::upgrade)
+                .any(|marker| marker.is_drawable());
+        Duration::from_millis(if visible_work && self.working_motion_enabled() {
+            320
+        } else {
+            1000
+        })
     }
     fn schedule_tick(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
@@ -3620,6 +3728,7 @@ impl View {
                 *self.sessions.borrow_mut() = value;
             }
         }
+        self.update_working_markers((self.started.elapsed().as_millis() / 320) as usize);
         let finished = self.timer.borrow_mut().advance(Instant::now());
         if finished {
             self.banner
@@ -3832,6 +3941,55 @@ impl View {
                 v.activity.emit_clicked();
                 checks.push(("Running cards", v.pet_cards.children().len() >= 2));
                 checks.push((
+                    "Tasks and Activity navigation are both visible",
+                    v.tasks_toggle.is_drawable()
+                        && v.activity.is_drawable()
+                        && v.activity.parent().as_ref() == Some(v.navigation.upcast_ref()),
+                ));
+                checks.push((
+                    "Activity selection reflects its open panel",
+                    v.activity.style_context().has_class("selected")
+                        && !v.tasks_toggle.style_context().has_class("selected"),
+                ));
+                let system = gtk::Settings::default().unwrap();
+                let system_motion = system.is_gtk_enable_animations();
+                system.set_gtk_enable_animations(true);
+                let motion = v.activity_motion.replace(true);
+                v.update_working_markers(0);
+                let first = v
+                    .working_markers
+                    .borrow()
+                    .iter()
+                    .filter_map(glib::WeakRef::upgrade)
+                    .find(|marker| marker.is_drawable() && marker.text() == "[>  ]");
+                let initial_width = v.pet.size().0;
+                v.update_working_markers(1);
+                checks.push((
+                    "Visible working indicator animates without changing width",
+                    first
+                        .as_ref()
+                        .is_some_and(|marker| marker.text() == "[ > ]")
+                        && v.pet.size().0 == initial_width,
+                ));
+                v.activity_motion.set(false);
+                v.update_working_markers(2);
+                checks.push((
+                    "Turning off animation preserves a static working state",
+                    first.as_ref().is_some_and(|marker| marker.text() == "[>]")
+                        && v.tick_interval() == Duration::from_millis(1000),
+                ));
+                v.activity_motion.set(true);
+                system.set_gtk_enable_animations(false);
+                v.update_working_markers(2);
+                checks.push((
+                    "Desktop reduced motion suppresses working animation",
+                    first.as_ref().is_some_and(|marker| marker.text() == "[>]")
+                        && v.tick_interval() == Duration::from_millis(1000),
+                ));
+                system.set_gtk_enable_animations(system_motion);
+                v.activity_motion.set(motion);
+
+                checks.push((
                     "BB card has its content",
                     v.pet_cards
                         .children()
@@ -3883,6 +4041,7 @@ impl View {
                 ));
                 if v.tasks_expanded.get() {
                     v.tasks_expanded.set(false);
+                    v.refresh_task_preview();
                 }
                 v.tasks_toggle.emit_clicked();
                 checks.push((
@@ -3904,8 +4063,10 @@ impl View {
                 settle_layout();
                 let open_height = v.pet.size().1;
                 checks.push((
-                    "Task-only header remains compact",
-                    v.heading.is_visible() && v.shell.allocated_height() < 45,
+                    "Header and navigation remain compact",
+                    v.heading.is_visible()
+                        && v.navigation.is_visible()
+                        && v.shell.allocated_height() < 80,
                 ));
                 checks.push((
                     "Task list opens below the header",

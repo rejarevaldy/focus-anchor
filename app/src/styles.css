@@ -246,3 +246,12 @@ button.thread-row:hover { background: var(--surface-2); }
 .task-title-open:hover { background: var(--surface-2); }
 .task-detail-content { display: flex; flex-direction: column; gap: 10px; overflow: auto; max-height: 440px; }
 .detail-value { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.companion-navigation { display: flex; gap: 4px; padding: 0 6px 3px; }
+.companion-navigation .btn { flex: 1; justify-content: center; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 4px 8px; color: var(--muted); }
+.companion-navigation .btn[aria-expanded="true"] { border-bottom-color: var(--accent); background: var(--surface-2); color: var(--text); }
+.working-marker { display: inline-block; flex: 0 0 5ch; width: 5ch; }
+.working-frames::after { content: "[>]"; white-space: pre; }
+.working-marker.is-animated .working-frames::after { animation: working-characters 1280ms step-end infinite; }
+@keyframes working-characters { 0%,100% { content: "[>  ]"; } 25% { content: "[ > ]"; } 50% { content: "[  >]"; } 75% { content: "[ < ]"; } }
+@media (prefers-reduced-motion: reduce) { .working-marker.is-animated .working-frames::after { animation: none; content: "[>]"; } button, .btn { transition: none; } }
+.companion-navigation .btn:focus-visible { outline: 1px solid var(--text); outline-offset: -3px; }

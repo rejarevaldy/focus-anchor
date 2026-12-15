@@ -10,6 +10,7 @@ const params = new URLSearchParams(location.hash.split("?")[1] ?? "");
 const lang = (params.get("lang") ?? "en") as "en" | "id";
 const state = params.get("state") ?? "running";
 let companionMode="focus";
+let activityAnimation="1";
 let avatarEnabled=true;
 let focusRunning=true;
 
@@ -119,11 +120,11 @@ export async function invoke(cmd: string, args: Record<string, unknown>): Promis
         { id: "thr_def456", title: "Payment plugin callback", status: "idle", updated_at: "" },
         { id: "thr_ghi789", title: "Server health dashboard", status: "error", updated_at: "" },
       ];
-    case "save_settings": { const values=args.values as Record<string,string>; if(values.pet_enabled!==undefined)avatarEnabled=values.pet_enabled==="1"; if(values.companion_mode){companionMode=values.companion_mode;if(companionMode==="tasks")focusRunning=false;} return null; }
+    case "save_settings": { const values=args.values as Record<string,string>; if(values.pet_enabled!==undefined)avatarEnabled=values.pet_enabled==="1"; if(values.activity_animation!==undefined)activityAnimation=values.activity_animation;if(values.companion_mode){companionMode=values.companion_mode;if(companionMode==="tasks")focusRunning=false;}(listeners["fa://changed"]??[]).forEach(handler=>handler(null));(listeners["fa://hud"]??[]).forEach(handler=>handler(hud()));return null; }
     case "settings_view":
       return {
         settings: {
-          companion_mode: companionMode, timebox_minutes: "25", max_active_today: "3", guard_enabled: "1", chat_detour_seconds: "120",
+          activity_animation:activityAnimation, companion_mode: companionMode, timebox_minutes: "25", max_active_today: "3", guard_enabled: "1", chat_detour_seconds: "120",
           entertainment_detour_seconds: "20", chat_keywords: "discord,whatsapp,web.whatsapp,telegram,slack",
           entertainment_keywords: "youtube,tiktok,instagram,twitter,x.com,reddit", pet_enabled: avatarEnabled?"1":"0",
           bb_monitor_enabled: "1", pet_id: "blob", language: "auto", capture_hotkey: "Ctrl+Alt+T", autostart: "0",

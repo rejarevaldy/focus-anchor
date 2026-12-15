@@ -101,3 +101,8 @@ button.fa-btn-primary:active { background-color: #c9c9cf; }
 .state-marker { font-family: monospace; font-size: 11px; color: #38bdf8; }
 button.task-title-open { background: transparent; border: 0; padding: 3px 0; }
 button.task-title-open:hover { background-color: #1e242e; }
+.companion-navigation { padding: 0 0 3px; }
+.companion-panel .hud-shell button.navigation-choice { padding: 4px 8px; background-color: transparent; border: 0; border-bottom: 2px solid transparent; color: #94a3b8; }
+.companion-panel .hud-shell button.navigation-choice.selected { border-bottom-color: #38bdf8; background-color: #1e242e; color: #e8ecf1; }
+.state-marker.status-waiting { color: #e9a23b; }
+.state-marker.status-error { color: #e5484d; }

@@ -85,6 +85,8 @@ export default function Settings() {
             <span class="faint">Focus timer for timed work; Task list for tasks without a timer. Applies immediately.</span>
           </div>
         </Section>
+        <label class="check full"><input type="checkbox" checked={get("activity_animation")!=="0"} onChange={event=>set("activity_animation",event.currentTarget.checked?"1":"0")}/><span>Animate working indicator</span></label>
+        <span class="faint">Respects reduced motion. Turn off for a static working marker.</span>
         <Show when={get("companion_mode")!=="tasks"}>
         <Section title={t("settings.section_focus")}>
           <label class="k">{t("settings.timebox")}</label>

@@ -156,6 +156,8 @@ pub struct View {
     step: gtk::Label,
     time: gtk::Label,
     banner: gtk::Label,
+    guard_status: gtk::Label,
+    focus_tools: gtk::Box,
     toggle: gtk::Button,
     done: gtk::Button,
     notebook: gtk::Notebook,
@@ -315,6 +317,33 @@ impl View {
         timer_controls.pack_start(&toggle, false, false, 0);
         timer_controls.pack_start(&done, false, false, 0);
         timer_controls.pack_end(&time, false, false, 0);
+        let focus_tools = gtk::Box::new(Horizontal, 3);
+        focus_tools.set_no_show_all(true);
+        class(&focus_tools, "focus-tools");
+        let guard_status = label("Guard paused", "hud-step");
+        guard_status.set_hexpand(true);
+        guard_status.set_tooltip_text(Some("Checks window and tab titles: chat 2 min, distractions 20 sec by default. Configure in Settings."));
+        focus_tools.pack_start(&guard_status, true, true, 0);
+        let return_shortcut =
+            icon_button("go-jump-symbolic", "Back to work window", "fa-btn-ghost");
+        let interrupt_shortcut = icon_button(
+            "media-playlist-shuffle-symbolic",
+            "Interrupt task · park this task for urgent work",
+            "fa-btn-ghost",
+        );
+        let edit_shortcut = icon_button(
+            "document-edit-symbolic",
+            "Edit task and next step",
+            "fa-btn-ghost",
+        );
+        for button in [&return_shortcut, &interrupt_shortcut, &edit_shortcut] {
+            focus_tools.pack_start(button, false, false, 0);
+        }
+        shell.pack_start(&focus_tools, false, false, 0);
+        for child in focus_tools.children() {
+            child.show_all();
+        }
+
         let queue = gtk::ApplicationWindow::new(app);
         queue.set_title("Anchor · Tasks");
         queue.set_default_size(560, 540);
@@ -547,6 +576,8 @@ impl View {
             step,
             time,
             banner,
+            guard_status,
+            focus_tools,
             toggle,
             done,
             notebook,
@@ -603,6 +634,25 @@ impl View {
             snooze_button,
             last_housekeeping: Cell::new(Instant::now()),
             no_pet,
+        });
+        let weak = Rc::downgrade(&view);
+        return_shortcut.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.return_work();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        interrupt_shortcut.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.interrupt();
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        edit_shortcut.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                let id = v.timer.borrow().active;
+                v.edit_task(id, false);
+            }
         });
         let weak = Rc::downgrade(&view);
         show_pet.connect_toggled(move |show| {
@@ -1060,7 +1110,7 @@ impl View {
                                 .unwrap_or_default()
                         })
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "Choose a next step in Tasks".into()),
+                        .unwrap_or_default(),
                 );
                 self.title.show();
                 let focus = self.mode.active_id().as_deref() != Some("tasks");
@@ -1069,7 +1119,9 @@ impl View {
                     top.set_visible(focus);
                 }
                 self.step.set_no_show_all(true);
-                self.step.set_visible(focus && id.is_some());
+                self.step
+                    .set_visible(focus && id.is_some() && !self.step.text().is_empty());
+                self.focus_tools.set_visible(focus && id.is_some());
                 if let Some(controls) = self.time.parent() {
                     controls.set_visible(focus && id.is_some());
                 }
@@ -3058,6 +3110,14 @@ impl View {
         self.overlay.hide();
     }
     fn guard(self: &Rc<Self>) {
+        if !self.is_focus_mode() {
+            self.detour_guard.borrow_mut().reset_detour();
+            self.overlay.hide();
+            return;
+        }
+        self.guard_window(desktop::active(), self.started.elapsed().as_secs_f64());
+    }
+    fn guard_window(&self, window: Option<desktop::WindowInfo>, now: f64) {
         use focus_anchor_core::{GuardConfig, GuardState, WindowInfo};
         let config = {
             let store = self.store.borrow();
@@ -3080,8 +3140,9 @@ impl View {
                     .collect(),
             }
         };
-        let active = desktop::active()
-            .map(|window| WindowInfo::new(window.id as i64, &window.class, &window.title));
+        let active =
+            window.map(|window| WindowInfo::new(window.id as i64, &window.class, &window.title));
+        let readable = active.is_some();
         let own = active.as_ref().is_some_and(|window| {
             let class = window.wm_class.to_lowercase();
             class.contains("focus-anchor") || class.contains("achor")
@@ -3091,12 +3152,7 @@ impl View {
         let result = {
             let mut guard = self.detour_guard.borrow_mut();
             guard.update_config(config);
-            guard.tick(
-                self.started.elapsed().as_secs_f64(),
-                active,
-                own,
-                self.timer.borrow().running,
-            )
+            guard.tick(now, active, own, self.timer.borrow().running)
         };
         if result.work_window_changed
             && let Some(window) = &result.window
@@ -3110,7 +3166,7 @@ impl View {
         }
         match result.state {
             GuardState::TriggerOverlay => {
-                self.banner.set_text("Time to return to your task");
+                self.guard_status.set_text("Return to your task");
                 self.show_detour(if result.category == "chat" {
                     "Chat grace period ended."
                 } else {
@@ -3119,7 +3175,7 @@ impl View {
             }
             GuardState::Detour => {
                 let seconds = result.remaining_seconds.max(0);
-                self.banner.set_text(&format!(
+                self.guard_status.set_text(&format!(
                     "{} · {:02}:{:02} left",
                     if result.category == "chat" {
                         "Chat"
@@ -3132,15 +3188,49 @@ impl View {
             }
             GuardState::Work => {
                 self.overlay.hide();
-                self.banner.set_text("");
+                self.guard_status.set_text(if !enabled {
+                    "Guard off"
+                } else if running {
+                    "Guard active"
+                } else {
+                    "Guard paused"
+                });
             }
-            GuardState::Snoozed => self.overlay.hide(),
+            GuardState::Snoozed => {
+                self.overlay.hide();
+                self.guard_status.set_text(&format!(
+                    "Snoozed · {:02}:{:02}",
+                    result.remaining_seconds / 60,
+                    result.remaining_seconds % 60
+                ));
+            }
             GuardState::Idle => {
-                if !enabled || !running {
+                if !enabled || !running || !readable {
                     self.overlay.hide();
+                    self.guard_status.set_text(if !enabled {
+                        "Guard off"
+                    } else if !running {
+                        "Guard paused"
+                    } else {
+                        "Cannot read active window"
+                    });
                 }
             }
         }
+        let warning = matches!(
+            result.state,
+            GuardState::Detour | GuardState::TriggerOverlay
+        ) || (!readable && enabled && running);
+        if warning {
+            class(&self.guard_status, "guard-warning");
+        } else {
+            self.guard_status
+                .style_context()
+                .remove_class("guard-warning");
+        }
+        self.guard_status.set_tooltip_text(Some(if !readable {
+            "Window title unavailable. On Wayland, the focused app must expose desktop accessibility. Anchor cannot inspect every app or browser URL."
+        } else { "Monitors window/tab titles. Chat: 2 min; distractions: 20 sec by default. Keywords and grace periods are in Settings." }));
     }
     fn show_detour(&self, reason: &str) {
         self.overlay_message
@@ -3153,7 +3243,7 @@ impl View {
             .borrow_mut()
             .snooze(self.started.elapsed().as_secs_f64(), 120);
         self.overlay.hide();
-        self.banner.set_text("Focus reminder paused for 2 minutes");
+        self.guard_status.set_text("Snoozed · 02:00");
     }
     fn complete_task(self: &Rc<Self>, id: i64) {
         let restore = {
@@ -3994,6 +4084,56 @@ impl View {
                 ));
                 v.search.set_text("");
                 v.search.emit_by_name::<()>("search-changed", &[]);
+                let running = v.timer.borrow().running;
+                v.timer.borrow_mut().running = true;
+                v.detour_guard.borrow_mut().reset_detour();
+                let distraction = desktop::WindowInfo {
+                    id: 400,
+                    title: "YouTube test".into(),
+                    class: "browser".into(),
+                };
+                v.guard_window(Some(distraction.clone()), 100.0);
+                checks.push((
+                    "Focus guard displays the distraction countdown",
+                    v.guard_status.text().contains("00:20") && !v.overlay.is_visible(),
+                ));
+                v.guard_window(Some(distraction.clone()), 121.0);
+                checks.push((
+                    "Distraction threshold opens the real focus reminder",
+                    v.overlay.is_visible(),
+                ));
+                v.detour_guard.borrow_mut().snooze(122.0, 120);
+                v.guard_window(Some(distraction.clone()), 123.0);
+                checks.push((
+                    "Snoozing hides the reminder and shows remaining time",
+                    !v.overlay.is_visible() && v.guard_status.text().contains("01:59"),
+                ));
+                v.guard_window(None, 124.0);
+                checks.push((
+                    "Unavailable monitoring is visible instead of silently appearing active",
+                    v.guard_status.text() == "Cannot read active window",
+                ));
+                v.timer.borrow_mut().running = false;
+                v.guard_window(Some(distraction), 125.0);
+                checks.push((
+                    "Paused focus does not trigger a distraction alert",
+                    !v.overlay.is_visible() && v.guard_status.text() == "Guard paused",
+                ));
+                checks.push((
+                    "Focus quick actions are visible",
+                    v.focus_tools.is_visible()
+                        && v.focus_tools
+                            .children()
+                            .iter()
+                            .all(|child| child.is_visible()),
+                ));
+                v.mode.set_active_id(Some("tasks"));
+                checks.push(("Task list hides focus actions", !v.focus_tools.is_visible()));
+                v.mode.set_active_id(Some("focus"));
+                v.timer.borrow_mut().running = running;
+                v.detour_guard.borrow_mut().reset_detour();
+                settle_layout();
+                let _ = v.screenshot(&dir.join("focus-controls.png"));
                 v.show_detour("Test focus reminder");
                 checks.push(("Focus reminder opens", v.overlay.is_visible()));
                 v.snooze_button.emit_clicked();

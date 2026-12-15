@@ -1,3 +1,5 @@
+#[path = "desktop_accessibility.rs"]
+mod accessibility;
 use x11rb::{
     connection::Connection,
     protocol::xproto::{AtomEnum, ClientMessageData, ClientMessageEvent, ConnectionExt, EventMask},
@@ -9,6 +11,12 @@ pub struct WindowInfo {
     pub class: String,
 }
 pub fn active() -> Option<WindowInfo> {
+    let fallback = accessibility::active();
+    active_x11()
+        .filter(|window| !window.title.is_empty() && !window.class.is_empty())
+        .or(fallback)
+}
+fn active_x11() -> Option<WindowInfo> {
     let (conn, screen) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots[screen].root;
     let atom = conn
@@ -48,6 +56,9 @@ pub fn active() -> Option<WindowInfo> {
     })
 }
 pub fn activate(id: u32) -> Result<(), String> {
+    if id >= 0x8000_0000 {
+        return accessibility::activate(id);
+    }
     let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let root = conn.setup().roots[screen].root;
     let atom = conn

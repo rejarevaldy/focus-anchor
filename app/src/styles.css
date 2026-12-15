@@ -236,3 +236,6 @@ button.thread-row:hover { background: var(--surface-2); }
 .notes-editor { border: 1px solid var(--border); background: var(--surface-2); }
 .notes-editor .textarea { border: 0; background: transparent; }
 .notes-editor .task-images.has-images { padding: 0 7px 5px; }
+.focus-tools { display: flex; align-items: center; gap: 3px; padding: 3px 0; color: var(--faint); font-size: 11px; }
+.guard-warning { color: var(--warn); }
+.task-companion .live-agent { border-top: 1px solid var(--border); margin-top: 3px; padding: 4px 6px 1px; }

@@ -39,6 +39,8 @@ pub struct HudView {
     pub subtasks: Vec<Subtask>,
     pub links: Vec<TaskThreadLink>,
     pub timer: String,
+    pub focus_timer: String,
+    pub guard_status: String,
     /// "running" | "paused" | "chat" | "fun"
     pub tone: String,
     pub progress: f64,
@@ -84,6 +86,7 @@ pub struct Inner {
     pub bb: BBSnapshot,
     resolving: bool,
     detour: Option<(String, String)>,
+    monitor_readable: bool,
     pub compact: bool,
     pub pet_visible: bool,
     pet_state: String,
@@ -108,6 +111,7 @@ impl Inner {
             bb: BBSnapshot::default(),
             resolving: false,
             detour: None,
+            monitor_readable: false,
             compact,
             pet_visible: false,
             pet_state: "idle".into(),
@@ -222,6 +226,19 @@ impl Inner {
             self.banner_until = None;
         }
         HudView {
+            focus_timer: fmt_mmss(remaining.round() as i64),
+            guard_status: if self.store.get_setting("guard_enabled") != "1" {
+                "Guard off".into()
+            } else if !self.focus_running {
+                "Guard paused".into()
+            } else if !self.monitor_readable {
+                "Cannot read active window".into()
+            } else {
+                self.detour
+                    .as_ref()
+                    .map(|(status, _)| status.clone())
+                    .unwrap_or_else(|| "Guard active".into())
+            },
             progress_task: self.progress_task(),
             companion_mode: self.store.get_setting("companion_mode"),
             pet_animation: focus_anchor_core::pet_motion::State::Idle,
@@ -550,6 +567,7 @@ impl Inner {
         }
 
         let window = winsys::get_active_window();
+        self.monitor_readable = window.is_some();
         let is_own = window
             .as_ref()
             .map(|w| w.pid == std::process::id())

@@ -10,7 +10,9 @@ The floating panel has one small header: Anchor, date, Add task, Tasks, and More
 - **More** opens All tasks, Activity, Calendar, or Settings. Working status stays visible while agents are active; click it for the active-agent tray.
 - **More → Mark in progress** on a task pins its name without starting a timer. Done clears that marker.
 
-Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has no Play or timer controls; Focus timer retains Start/Pause, detour monitoring, snooze, and return to work. Capture does not ask for a mode.
+Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has no Play or timer controls. Focus timer shows Start/Pause, Done, a separate monitoring status, and quick Back to work, Interrupt, and Edit actions. Subtasks, linked BB threads, and switching tasks remain in More. Capture does not ask for a mode.
+
+Distraction alerts use window/tab titles, not browser URLs. The defaults allow 20 seconds on entertainment windows and 2 minutes on chat, then show Back to work / Snooze. Configure keywords, grace periods, and alerts in Settings. Switching to another work tab does not trigger an alert. Pausing focus disables alerts.
 
 Shortcuts while Anchor is focused: Ctrl+N Add task, Ctrl+1 Tasks, Ctrl+2 Activity, Ctrl+3 Calendar, Ctrl+, Settings, Escape collapse/close.
 
@@ -19,8 +21,7 @@ New tasks need only a title. Notes is always visible; Next step and Due time liv
 ## Install a release
 
 Linux x86_64 with GTK 3 and Windows 10/11 x86_64 (WebView2) are supported. On Debian/Ubuntu, install the runtime with
-`sudo apt install libgtk-3-0 webp-pixbuf-loader`. X11 is recommended; XWayland can display the windows,
-but inspecting and activating native Wayland windows is compositor dependent.
+`sudo apt install libgtk-3-0 webp-pixbuf-loader`. X11 and XWayland display the panel. Native Wayland window titles are read through desktop accessibility when the focused app exposes it. Monitoring reports unavailable windows instead of silently treating them as work. Returning to a Wayland app depends on its support for accessibility focus.
 
 Download `install-release.sh` from a published GitHub release, then run:
 

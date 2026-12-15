@@ -35,6 +35,8 @@ export type HudView = {
   subtasks: Subtask[];
   links: Link[];
   timer: string;
+  focus_timer: string;
+  guard_status: string;
   tone: "running" | "paused" | "chat" | "fun";
   progress: number;
   banner: string;

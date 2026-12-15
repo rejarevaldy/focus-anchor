@@ -164,7 +164,7 @@ pub struct View {
     ongoing: gtk::Label,
     mode: gtk::ComboBoxText,
     show_pet: gtk::CheckButton,
-    companion: gtk::Box,
+    companion: gtk::ScrolledWindow,
     panel: gtk::Box,
     head_content: gtk::Box,
     pet_slot: gtk::EventBox,
@@ -403,11 +403,15 @@ impl View {
             pet.set_visual(Some(&visual));
         }
         let root = gtk::Box::new(Vertical, 3);
-        root.set_size_request(
+        let companion = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        // Task titles may request extra width; only height should follow the content.
+        companion.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+        companion.set_size_request(
             prefs["width"].as_i64().unwrap_or(320).clamp(280, 440) as i32,
             -1,
         );
-        pet.add(&root);
+        companion.add(&root);
+        pet.add(&companion);
         let event = gtk::EventBox::new();
         event.set_visible_window(false);
         event.set_above_child(true);
@@ -551,7 +555,7 @@ impl View {
             ongoing,
             mode: mode.clone(),
             show_pet: show_pet.clone(),
-            companion: root.clone(),
+            companion: companion.clone(),
             panel: panel.clone(),
             head_content,
             pet_slot: event.clone(),
@@ -3643,9 +3647,29 @@ impl View {
                 if let Some(width) = find_width(v.queue.upcast_ref()) {
                     let before = width.value();
                     width.set_value(380.0);
+                    settle_layout();
                     checks.push((
                         "Panel width setting applies and persists",
                         v.companion.width_request() == 380 && v.prefs.borrow()["width"] == 380,
+                    ));
+                    let mut stable = true;
+                    for size in [280, 320, 440] {
+                        width.set_value(f64::from(size));
+                        for _ in 0..4 {
+                            v.tasks_toggle.emit_clicked();
+                            settle_layout();
+                            stable &= v.pet.size().0 == size;
+                        }
+                        v.activity.emit_clicked();
+                        settle_layout();
+                        stable &= v.pet.size().0 == size;
+                        v.activity.emit_clicked();
+                        settle_layout();
+                        stable &= v.pet.size().0 == size;
+                    }
+                    checks.push((
+                        "Task and activity toggles preserve the configured window width",
+                        stable,
                     ));
                     width.set_value(before);
                 } else {

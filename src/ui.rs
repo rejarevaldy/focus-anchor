@@ -251,7 +251,7 @@ impl View {
         }
         let shell = gtk::Box::new(Vertical, 8);
         class(&shell, "hud-shell");
-        let mode_bar = gtk::Box::new(Horizontal, 8);
+        let mode_bar = gtk::Box::new(Horizontal, 3);
         let grip = label("⠿", "drag-grip");
         grip.set_tooltip_text(Some("Drag the pet or this header to move Anchor"));
         let drag_grip = gtk::EventBox::new();
@@ -272,7 +272,7 @@ impl View {
         } else {
             "focus"
         }));
-        let header_content = gtk::Box::new(Horizontal, 8);
+        let header_content = gtk::Box::new(Horizontal, 3);
         header_content.pack_start(&label("Anchor", "hud-title"), true, true, 0);
         let date_label = label(
             &chrono::Local::now().format("%d %b").to_string(),
@@ -292,9 +292,8 @@ impl View {
         );
         mode_bar.pack_start(&header_drag, true, true, 0);
         shell.pack_start(&mode_bar, false, false, 0);
-        let navigation = gtk::Box::new(Horizontal, 4);
+        let navigation = gtk::Box::new(Horizontal, 0);
         class(&navigation, "companion-navigation");
-        shell.pack_start(&navigation, false, false, 0);
         let top = gtk::Box::new(Horizontal, 6);
         let focus_working = label("[ ]", "state-marker");
         focus_working.set_width_chars(5);
@@ -332,7 +331,7 @@ impl View {
         let timer_controls = gtk::Box::new(Horizontal, 6);
         timer_controls.set_no_show_all(true);
         shell.pack_start(&timer_controls, false, false, 0);
-        shell.reorder_child(&timer_controls, 3);
+        shell.reorder_child(&timer_controls, 2);
         let toggle = icon_button(
             "media-playback-start-symbolic",
             "Start task",
@@ -1304,7 +1303,10 @@ impl View {
             {
                 parent.remove(&self.add_task);
             }
-            self.heading.pack_end(&self.add_task, false, false, 0);
+            self.heading.pack_start(&self.add_task, false, false, 0);
+        }
+        if self.navigation.parent().as_ref() != Some(self.heading.upcast_ref()) {
+            self.heading.pack_start(&self.navigation, false, false, 0);
         }
         for button in [&self.tasks_toggle, &self.activity] {
             if button.parent().as_ref() != Some(self.navigation.upcast_ref()) {
@@ -1316,7 +1318,7 @@ impl View {
                 }
                 button.set_image(None::<&gtk::Image>);
                 class(button, "navigation-choice");
-                self.navigation.pack_start(button, true, true, 0);
+                self.navigation.pack_start(button, false, false, 0);
             }
         }
         self.navigation.show_all();
@@ -4063,10 +4065,11 @@ impl View {
                 settle_layout();
                 let open_height = v.pet.size().1;
                 checks.push((
-                    "Header and navigation remain compact",
+                    "Tasks and Activity share one compact header",
                     v.heading.is_visible()
                         && v.navigation.is_visible()
-                        && v.shell.allocated_height() < 80,
+                        && v.navigation.parent().as_ref() == Some(v.heading.upcast_ref())
+                        && v.shell.allocated_height() < 45,
                 ));
                 checks.push((
                     "Task list opens below the header",

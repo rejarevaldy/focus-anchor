@@ -4,7 +4,7 @@ Lightweight task and focus app written in Rust, with native GTK on Linux and Tau
 
 ## Task management
 
-The floating panel has a small header for Anchor, date, Add task, and More, followed by a Tasks / Activity navigation row. Both controls stay visible, with an underline and selected state when their panel is open; click again to collapse. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
+The floating panel uses one header: Anchor, date, Add task, Tasks, Activity, and More. Tasks and Activity sit beside Add task, with no separate navigation row. Both controls stay visible, with an underline and selected state when their panel is open; click again to collapse. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
 
 - **Tasks** opens or collapses up to three task rows. The heading reads “2 tasks for today” rather than an unexplained number. Click a task title to open its read-only details: notes, images, dates, subtasks, linked threads, and completion notes. Edit task is a separate action. Done and Edit stay beside each title; More contains the remaining task actions. All tasks opens the full manager.
 - **More** opens All tasks, Activity, Calendar, or Settings. Working status stays visible while agents are active; click it for the active-agent tray.

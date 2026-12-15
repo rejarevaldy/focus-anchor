@@ -239,3 +239,10 @@ button.thread-row:hover { background: var(--surface-2); }
 .focus-tools { display: flex; align-items: center; gap: 3px; padding: 3px 0; color: var(--faint); font-size: 11px; }
 .guard-warning { color: var(--warn); }
 .task-companion .live-agent { border-top: 1px solid var(--border); margin-top: 3px; padding: 4px 6px 1px; }
+.state-marker { font-family: monospace; font-size: 11px; color: var(--accent); white-space: nowrap; }
+.state-marker.waiting { color: var(--warn); }
+.state-marker.error { color: var(--danger); }
+.task-title-open { border: 0; padding: 3px 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.task-title-open:hover { background: var(--surface-2); }
+.task-detail-content { display: flex; flex-direction: column; gap: 10px; overflow: auto; max-height: 440px; }
+.detail-value { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

@@ -57,7 +57,7 @@ export default function Queue(props: { params: Record<string, string> }) {
       <Show when={p.rank !== undefined&&hud()?.companion_mode!=="tasks"}>
         <span class={`rank ${p.active ? "on" : ""}`} style={{ "padding-top": "2px" }}>#{p.rank}</span>
       </Show>
-      <span class="task-title grow wrap" style={{ "user-select": "text" }}>{p.task.title}</span>
+      <button class="task-title task-title-open grow wrap" title="Open task details" onClick={()=>void call("open_window",{kind:"details",params:{task_id:String(p.task.id)}})}>{p.task.title}</button>
       <Show when={p.doneTime}>
         <span class="meta due">{p.doneTime}</span>
       </Show>

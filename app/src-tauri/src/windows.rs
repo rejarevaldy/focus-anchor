@@ -66,6 +66,7 @@ fn spec(kind: &str) -> Spec {
         "step" => dialog(460.0, 180.0),
         "notes" => dialog(540.0, 460.0),
         "edit" => dialog(520.0, 420.0),
+        "details" => dialog(460.0, 480.0),
         "subtasks" => dialog(480.0, 380.0),
         "threads" => dialog(540.0, 500.0),
         _ => dialog(480.0, 300.0),

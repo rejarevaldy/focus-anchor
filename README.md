@@ -6,11 +6,11 @@ Lightweight task and focus app written in Rust, with native GTK on Linux and Tau
 
 The floating panel has one small header: Anchor, date, Add task, Tasks, and More. No pet, animation, or pet settings. The default width is 320 pixels; adjust it in Settings from 280 to 440 pixels. Drag the header to move the panel.
 
-- **Tasks** opens or collapses up to three task rows. Done and Edit stay beside each title; More contains the remaining task actions. All tasks opens the full manager.
+- **Tasks** opens or collapses up to three task rows. The heading reads “2 tasks for today” rather than an unexplained number. Click a task title to open its read-only details: notes, images, dates, subtasks, linked threads, and completion notes. Edit task is a separate action. Done and Edit stay beside each title; More contains the remaining task actions. All tasks opens the full manager.
 - **More** opens All tasks, Activity, Calendar, or Settings. Working status stays visible while agents are active; click it for the active-agent tray.
 - **More → Mark in progress** on a task pins its name without starting a timer. Done clears that marker.
 
-Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has no Play or timer controls. Focus timer shows Start/Pause, Done, a separate monitoring status, and quick Back to work, Interrupt, and Edit actions. Subtasks, linked BB threads, and switching tasks remain in More. Capture does not ask for a mode.
+Choose **Task list** or **Focus timer** only in Settings → Mode. Task list has no Play or timer controls. Focus timer places the task and clock together, with Start/Pause, Done, Back to work, Interrupt, and Edit on one control row. Guard opens monitoring settings; normal monitoring uses this compact control, while distraction countdowns, snooze, and unavailable monitoring get a separate status line. Subtasks, linked BB threads, and switching tasks remain in More. Capture does not ask for a mode.
 
 Distraction alerts use window/tab titles, not browser URLs. The defaults allow 20 seconds on entertainment windows and 2 minutes on chat, then show Back to work / Snooze. Configure keywords, grace periods, and alerts in Settings. Switching to another work tab does not trigger an alert. Pausing focus disables alerts.
 
@@ -58,7 +58,7 @@ Click **Notes** in New task or Edit task and paste an image with **Ctrl+V**. Tex
 The companion starts with its thread tray collapsed. A compact Working / Needs input summary remains visible while agents are active. Click the summary or Activity to open up to three active agent rows with provider
 icons, state, and the latest public action. Click again to collapse, or choose
 View all for the searchable Activity tab. Hovering does not open or resize it.
-Labels and controls in the native Linux app use English.
+Static character markers show `[>]` working, `[?]` needs input, and `[!]` failed. No extra animation timer is used. Labels and controls in the native Linux app use English.
 
 - **BB:** install `bb-plugin-focus-anchor` on the BB server. Configure its
   `hostName` and `statePath` settings to write the desktop cache (default

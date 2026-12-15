@@ -28,6 +28,17 @@ fn preview(image: &TaskImage, width: i32, height: i32) -> Option<Pixbuf> {
 }
 impl ImagePicker {
     pub fn new(parent: &gtk::Dialog, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
+        Self::build(parent, notes, initial, false)
+    }
+    pub fn readonly(parent: &gtk::Dialog, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
+        Self::build(parent, notes, initial, true)
+    }
+    fn build(
+        parent: &gtk::Dialog,
+        notes: &gtk::TextView,
+        initial: Vec<TaskImage>,
+        readonly: bool,
+    ) -> Self {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 6);
         widget.style_context().add_class("notes-media");
         let error = gtk::Label::new(None);
@@ -98,7 +109,9 @@ impl ImagePicker {
                             redraw();
                         }
                     });
-                    tile.pack_start(&remove, false, false, 0);
+                    if !readonly {
+                        tile.pack_start(&remove, false, false, 0);
+                    }
                     rows.pack_start(&tile, false, false, 0);
                 }
                 rows.show_all();
@@ -143,6 +156,9 @@ impl ImagePicker {
             true
         });
         notes.connect_paste_clipboard(move |notes| {
+            if readonly {
+                return;
+            }
             if paste_image() {
                 notes.stop_signal_emission_by_name("paste-clipboard");
             }

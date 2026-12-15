@@ -189,3 +189,18 @@ export function EditTask(props: { params: Record<string, string> }) {
     <div class="dialog-foot"><span class="spacer"/><Btn variant="ghost" label="Cancel" disabled={saving()} onClick={()=>void win.close()}/><Btn variant="primary" label={saving()?"Saving…":"Save changes"} disabled={saving()||imageBusy()||!loadedImages()} onClick={()=>void save()}/></div>
   </Dialog></Show>;
 }
+
+
+export function TaskDetails(props:{params:Record<string,string>}) {
+ const id=Number(props.params.task_id);
+ const [data]=createResource(async()=>{const [task,images]=await Promise.all([call<TaskCard|null>("get_task",{id}),call<TaskImage[]>("task_images",{id})]);return {task,images};});
+ const field=(name:string,value:string)=><div class="form-field"><span class="field-label">{name}</span><div class="detail-value">{value}</div></div>;
+ return <Dialog width={460} title="Task details"><Show when={data.error}><div role="alert" class="form-error">Could not load task details.</div></Show><Show when={data()?.task} fallback={<Show when={!data.error}><span class="faint">{data.loading?"Loading task…":"Task not found"}</span></Show>}>{task=><div class="task-detail-content">
+  {field("Task",task().title)}{field("Status",task().bucket==="done"?"Completed":task().bucket==="inbox"?"Inbox":"Today")}{field("Type",task().kind==="major"?"Larger task":"Quick task")}{field("Scheduled date",task().scheduled_date||"Not scheduled")}
+  <Show when={task().due_time}>{field("Due time",task().due_time)}</Show><Show when={task().next_step}>{field("Next step",task().next_step)}</Show>
+  {field("Notes",task().description||"No notes")}<TaskImages images={data()?.images??[]} onChange={()=>{}} disabled={true} readOnly={true} editor={()=>undefined}/>
+  <Show when={task().subtasks.length}>{field("Subtasks",task().subtasks.map(item=>`${item.is_done?"[x]":"[ ]"} ${item.title}`).join("\n"))}</Show>
+  <Show when={task().links.length}><div class="form-field"><span class="field-label">Linked threads</span><For each={task().links}>{link=><Btn variant="link" label={link.thread_title} onClick={()=>void call("open_bb",{thread_id:link.thread_id})}/>}</For></div></Show>
+  <Show when={task().completed_at}>{field("Completed",task().completed_at!)}</Show><For each={[["Problem",task().done_problem],["Solution",task().done_solution],["Action",task().done_action]]}>{([name,value])=><Show when={value}>{field(name,value)}</Show>}</For>
+ </div>}</Show><div class="dialog-foot"><Btn label="Close" variant="ghost" onClick={()=>void win.close()}/><span class="spacer"/><Show when={data()?.task}><Btn label="Edit task" onClick={()=>void call("open_window",{kind:"edit",params:{task_id:String(id)}}).then(()=>win.close())}/></Show></div></Dialog>;
+}

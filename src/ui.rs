@@ -157,6 +157,7 @@ pub struct View {
     time: gtk::Label,
     banner: gtk::Label,
     guard_status: gtk::Label,
+    guard_indicator: gtk::Button,
     focus_tools: gtk::Box,
     toggle: gtk::Button,
     done: gtk::Button,
@@ -286,7 +287,17 @@ impl View {
         title.set_hexpand(true);
         let time = label("25:00", "hud-timer");
         time.set_no_show_all(true);
-        top.pack_start(&title, true, true, 0);
+        let title_open = gtk::Button::new();
+        class(&title_open, "task-title-open");
+        title_open.set_hexpand(true);
+        title_open.set_tooltip_text(Some("Open task details"));
+        title_open.add(&title);
+        top.pack_start(&title_open, true, true, 0);
+        let guard_indicator = button("Guard", "fa-btn-ghost");
+        class(&guard_indicator, "state-marker");
+        guard_indicator.set_tooltip_text(Some("Focus monitoring paused · click for Settings"));
+        top.pack_end(&guard_indicator, false, false, 0);
+        top.pack_end(&time, false, false, 0);
 
         shell.pack_start(&top, false, false, 0);
         let step = label("Add a task to begin", "hud-step");
@@ -316,14 +327,14 @@ impl View {
         done.set_label("Done");
         timer_controls.pack_start(&toggle, false, false, 0);
         timer_controls.pack_start(&done, false, false, 0);
-        timer_controls.pack_end(&time, false, false, 0);
+
         let focus_tools = gtk::Box::new(Horizontal, 3);
         focus_tools.set_no_show_all(true);
         class(&focus_tools, "focus-tools");
         let guard_status = label("Guard paused", "hud-step");
         guard_status.set_hexpand(true);
         guard_status.set_tooltip_text(Some("Checks window and tab titles: chat 2 min, distractions 20 sec by default. Configure in Settings."));
-        focus_tools.pack_start(&guard_status, true, true, 0);
+        guard_status.set_no_show_all(true);
         let return_shortcut =
             icon_button("go-jump-symbolic", "Back to work window", "fa-btn-ghost");
         let interrupt_shortcut = icon_button(
@@ -339,7 +350,8 @@ impl View {
         for button in [&return_shortcut, &interrupt_shortcut, &edit_shortcut] {
             focus_tools.pack_start(button, false, false, 0);
         }
-        shell.pack_start(&focus_tools, false, false, 0);
+        timer_controls.pack_end(&focus_tools, false, false, 0);
+        shell.pack_start(&guard_status, false, false, 0);
         for child in focus_tools.children() {
             child.show_all();
         }
@@ -577,6 +589,7 @@ impl View {
             time,
             banner,
             guard_status,
+            guard_indicator: guard_indicator.clone(),
             focus_tools,
             toggle,
             done,
@@ -634,6 +647,22 @@ impl View {
             snooze_button,
             last_housekeeping: Cell::new(Instant::now()),
             no_pet,
+        });
+        let weak = Rc::downgrade(&view);
+        title_open.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                let id = v.timer.borrow().active;
+                if let Some(id) = id {
+                    v.task_details(id);
+                }
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        guard_indicator.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.show_queue();
+                v.notebook.set_current_page(Some(5));
+            }
         });
         let weak = Rc::downgrade(&view);
         return_shortcut.connect_clicked(move |_| {
@@ -1091,7 +1120,7 @@ impl View {
                 self.title.set_text(
                     &active
                         .as_ref()
-                        .map(|t| format!("#1 {}", t.title))
+                        .map(|t| format!("[ ] {}", t.title))
                         .unwrap_or_else(|| "Ready to focus".into()),
                 );
                 self.step.set_text(
@@ -1114,7 +1143,7 @@ impl View {
                 );
                 self.title.show();
                 let focus = self.mode.active_id().as_deref() != Some("tasks");
-                if let Some(top) = self.title.parent() {
+                if let Some(top) = self.title.parent().and_then(|parent| parent.parent()) {
                     top.set_no_show_all(true);
                     top.set_visible(focus);
                 }
@@ -1122,7 +1151,10 @@ impl View {
                 self.step
                     .set_visible(focus && id.is_some() && !self.step.text().is_empty());
                 self.focus_tools.set_visible(focus && id.is_some());
-                if let Some(controls) = self.time.parent() {
+                if !focus {
+                    self.guard_status.hide();
+                }
+                if let Some(controls) = self.toggle.parent() {
                     controls.set_visible(focus && id.is_some());
                 }
                 self.toggle.set_visible(id.is_some());
@@ -1420,7 +1452,14 @@ impl View {
         if !visible {
             return;
         }
-        let heading = label(&format!("Today · {}", tasks.len()), "field-label");
+        let heading = label(
+            &if tasks.len() == 1 {
+                "1 task for today".into()
+            } else {
+                format!("{} tasks for today", tasks.len())
+            },
+            "field-label",
+        );
         heading.set_margin_start(10);
         heading.set_margin_end(10);
         self.task_preview.pack_start(&heading, false, false, 5);
@@ -1439,7 +1478,19 @@ impl View {
             title.set_max_width_chars(28);
             title.set_tooltip_text(Some(&task.title));
             title.set_hexpand(true);
-            row.pack_start(&title, true, true, 0);
+            let open = gtk::Button::new();
+            class(&open, "task-title-open");
+            open.add(&title);
+            open.set_hexpand(true);
+            open.set_tooltip_text(Some("Open task details"));
+            let id = task.id;
+            let weak = Rc::downgrade(self);
+            open.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.task_details(id);
+                }
+            });
+            row.pack_start(&open, true, true, 0);
             let actions = gtk::Box::new(Horizontal, 3);
             let id = task.id;
             let done = icon_button("object-select-symbolic", "Mark task done", "fa-btn");
@@ -1555,7 +1606,19 @@ impl View {
         let title = label(&name, "section-title");
         title.set_hexpand(true);
         title.set_max_width_chars(48);
-        top.pack_start(&title, true, true, 0);
+        let open = gtk::Button::new();
+        class(&open, "task-title-open");
+        open.set_hexpand(true);
+        open.add(&title);
+        open.set_tooltip_text(Some("Open task details"));
+        let id = task.id;
+        let weak = Rc::downgrade(self);
+        open.connect_clicked(move |_| {
+            if let Some(v) = weak.upgrade() {
+                v.task_details(id);
+            }
+        });
+        top.pack_start(&open, true, true, 0);
         if self.is_focus_mode() {
             top.pack_end(
                 &label(
@@ -1801,6 +1864,133 @@ impl View {
         dialog.content_area().set_border_width(16);
         dialog.content_area().set_spacing(10);
         dialog
+    }
+    fn task_details(self: &Rc<Self>, id: i64) {
+        let Ok(Some(task)) = self.store.borrow().get(id) else {
+            return;
+        };
+        let images = match self.store.borrow().task_images(id) {
+            Ok(images) => images,
+            Err(error) => {
+                self.fail(error);
+                return;
+            }
+        };
+        let dialog = gtk::Dialog::with_buttons(
+            Some("Task details"),
+            Some(&self.pet),
+            gtk::DialogFlags::MODAL,
+            &[
+                ("Close", gtk::ResponseType::Close),
+                ("Edit task", gtk::ResponseType::Accept),
+            ],
+        );
+        dialog.set_default_size(460, 480);
+        dialog.content_area().set_border_width(12);
+        let content = gtk::Box::new(Vertical, 10);
+        let add = |name: &str, value: &str| {
+            let text = label(value, "hud-title");
+            text.set_line_wrap(true);
+            text.set_line_wrap_mode(pango::WrapMode::WordChar);
+            text.set_max_width_chars(48);
+            text.set_ellipsize(pango::EllipsizeMode::None);
+            text.set_selectable(true);
+            content.pack_start(&form_field(name, &text, None), false, false, 0);
+        };
+        add("Task", &task.title);
+        add(
+            "Status",
+            match task.bucket.as_str() {
+                "today" => "Today",
+                "inbox" => "Inbox",
+                "done" => "Completed",
+                _ => &task.bucket,
+            },
+        );
+        add(
+            "Type",
+            if task.kind == "major" {
+                "Larger task"
+            } else {
+                "Quick task"
+            },
+        );
+        add(
+            "Scheduled date",
+            if task.scheduled_date.is_empty() {
+                "Not scheduled"
+            } else {
+                &task.scheduled_date
+            },
+        );
+        if !task.due_time.is_empty() {
+            add("Due time", &task.due_time);
+        }
+        if !task.next_step.is_empty() {
+            add("Next step", &task.next_step);
+        }
+        let notes = gtk::TextView::new();
+        notes.set_editable(false);
+        notes.set_cursor_visible(false);
+        notes.set_wrap_mode(gtk::WrapMode::WordChar);
+        notes
+            .buffer()
+            .unwrap()
+            .set_text(if task.description.is_empty() {
+                "No notes"
+            } else {
+                &task.description
+            });
+        let media = crate::task_images::ImagePicker::readonly(&dialog, &notes, images);
+        let notes_area = gtk::Box::new(Vertical, 6);
+        notes_area.pack_start(&notes, false, false, 0);
+        notes_area.pack_start(&media.widget, false, false, 0);
+        content.pack_start(&form_field("Notes", &notes_area, None), false, false, 0);
+        if let Ok(items) = self.store.borrow().subtasks(id)
+            && !items.is_empty()
+        {
+            add(
+                "Subtasks",
+                &items
+                    .iter()
+                    .map(|item| format!("{} {}", if item.done { "[x]" } else { "[ ]" }, item.title))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        if let Ok(links) = self.store.borrow().links(id)
+            && !links.is_empty()
+        {
+            let list = gtk::Box::new(Vertical, 3);
+            for link in links {
+                let open = button(&link.title, "fa-btn-ghost");
+                open.set_tooltip_text(Some("Open linked BB thread"));
+                open.connect_clicked(move |_| open_thread(&link.id));
+                list.pack_start(&open, false, false, 0);
+            }
+            content.pack_start(&form_field("Linked threads", &list, None), false, false, 0);
+        }
+        if let Some(completed) = &task.completed_at {
+            add("Completed", completed);
+        }
+        for (name, value) in [
+            ("Problem", &task.done_problem),
+            ("Solution", &task.done_solution),
+            ("Action", &task.done_action),
+        ] {
+            if !value.is_empty() {
+                add(name, value);
+            }
+        }
+        dialog
+            .content_area()
+            .pack_start(&scroll(&content), true, true, 0);
+        dialog.show_all();
+        let edit = dialog.run() == gtk::ResponseType::Accept;
+        dispose(dialog);
+        if edit {
+            self.edit_task(Some(id), false);
+        }
     }
     fn edit_task(self: &Rc<Self>, id: Option<i64>, interrupt: bool) {
         self.edit_task_for(id, interrupt, None);
@@ -2684,7 +2874,12 @@ impl View {
         body.set_hexpand(true);
         card.pack_start(&body, true, true, 0);
         let status = label(
-            "●",
+            match kind {
+                "running" => "[>]",
+                "waiting" => "[?]",
+                "error" => "[!]",
+                _ => "[-]",
+            },
             match kind {
                 "running" => "status-running",
                 "error" => "status-error",
@@ -2692,6 +2887,8 @@ impl View {
                 _ => "status-idle",
             },
         );
+        class(&status, "state-marker");
+        status.set_tooltip_text(Some(kind));
         status.set_valign(gtk::Align::Start);
         card.pack_end(&status, false, false, 0);
         class(&card, kind);
@@ -2836,12 +3033,26 @@ impl View {
             class(&summary, "live-agent");
             let row = gtk::Box::new(Horizontal, 6);
             row.pack_start(&crate::icons::source(&session.source), false, false, 0);
-            let status = if session.status == "waiting" {
+            let marker = label(
+                if session.status == "waiting" {
+                    "[?]"
+                } else {
+                    "[>]"
+                },
+                "state-marker",
+            );
+            let state_name = if session.status == "waiting" {
                 "Needs input"
             } else {
                 "Working"
             };
-            let title = label(&format!("{status} · {}", session.title), "hud-step");
+            marker.set_tooltip_text(Some(state_name));
+            if let Some(accessible) = marker.accessible() {
+                gtk::atk::prelude::AtkObjectExt::set_name(&accessible, state_name);
+            }
+            row.pack_start(&marker, false, false, 0);
+            row.reorder_child(&marker, 0);
+            let title = label(&session.title, "hud-step");
             title.set_hexpand(true);
             title.set_max_width_chars(30);
             row.pack_start(&title, true, true, 0);
@@ -3026,6 +3237,16 @@ impl View {
         }
         self.banner.set_visible(!self.banner.text().is_empty());
         let timer = self.timer.borrow();
+        let current_title = self.title.text();
+        if let Some(title) = current_title
+            .strip_prefix("[ ] ")
+            .or_else(|| current_title.strip_prefix("[>] "))
+        {
+            let next = format!("{} {title}", if timer.running { "[>]" } else { "[ ]" });
+            if current_title.as_str() != next {
+                self.title.set_text(&next);
+            }
+        }
         let text = format!("{:02}:{:02}", timer.remaining / 60, timer.remaining % 60);
         if self.time.text().as_str() != text {
             self.time.set_text(&text);
@@ -3221,6 +3442,21 @@ impl View {
             result.state,
             GuardState::Detour | GuardState::TriggerOverlay
         ) || (!readable && enabled && running);
+        self.guard_status
+            .set_visible(self.is_focus_mode() && (warning || result.state == GuardState::Snoozed));
+        self.guard_indicator.set_tooltip_text(Some(&format!(
+            "{} · click for Settings",
+            self.guard_status.text()
+        )));
+        if let Some(accessible) = self.guard_indicator.accessible() {
+            gtk::atk::prelude::AtkObjectExt::set_name(
+                &accessible,
+                &format!(
+                    "Focus monitoring: {}. Open Settings",
+                    self.guard_status.text()
+                ),
+            );
+        }
         if warning {
             class(&self.guard_status, "guard-warning");
         } else {
@@ -3995,6 +4231,54 @@ impl View {
                         .contains("Pasted note")
                         && v.store.borrow().task_images(image_task).unwrap().len() == 1,
                 ));
+                let details_seen = Rc::new(Cell::new(false));
+                let seen = details_seen.clone();
+                let details_capture = dir.join("task-details.png");
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    for window in gtk::Window::list_toplevels() {
+                        if let Ok(dialog) = window.downcast::<gtk::Dialog>()
+                            && dialog.title().as_deref() == Some("Task details")
+                        {
+                            seen.set(
+                                notes_view(dialog.upcast_ref())
+                                    .is_some_and(|notes| !notes.is_editable()),
+                            );
+                            let path = details_capture.clone();
+                            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                                let _ = capture_widget(&dialog, &path);
+                                dialog.response(gtk::ResponseType::Close);
+                            });
+                        }
+                    }
+                });
+                fn details_button(widget: &gtk::Widget) -> Option<gtk::Button> {
+                    if widget.style_context().has_class("task-title-open") {
+                        return widget.clone().downcast().ok();
+                    }
+                    widget
+                        .downcast_ref::<gtk::Container>()
+                        .and_then(|container| container.children().iter().find_map(details_button))
+                }
+                let task = v.store.borrow().get(image_task).unwrap().unwrap();
+                let row = v.task_row(&task, None, usize::MAX);
+                if let Some(open) = details_button(row.upcast_ref()) {
+                    open.emit_clicked();
+                }
+                checks.push((
+                    "Clicking a task title opens read-only task details",
+                    details_seen.get(),
+                ));
+                checks.push((
+                    "Closing details preserves notes and attachments",
+                    v.store
+                        .borrow()
+                        .get(image_task)
+                        .unwrap()
+                        .unwrap()
+                        .description
+                        == task.description
+                        && v.store.borrow().task_images(image_task).unwrap().len() == 1,
+                ));
                 for save in [false, true] {
                     glib::timeout_add_local_once(Duration::from_millis(150), move || {
                         for window in gtk::Window::list_toplevels() {
@@ -4121,7 +4405,7 @@ impl View {
                 ));
                 checks.push((
                     "Focus quick actions are visible",
-                    v.focus_tools.is_visible()
+                    v.focus_tools.is_drawable()
                         && v.focus_tools
                             .children()
                             .iter()

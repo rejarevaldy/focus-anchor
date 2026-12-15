@@ -7,7 +7,7 @@ import { setStrings } from "./i18n";
 import Hud from "./views/Hud";
 import Queue from "./views/Queue";
 import Capture from "./views/Capture";
-import { Step, Timebox, Notes, EditTask } from "./views/Dialogs";
+import { Step, Timebox, Notes, EditTask, TaskDetails } from "./views/Dialogs";
 import { Subtasks, Threads } from "./views/Lists";
 import Overlay from "./views/Overlay";
 import Pet from "./views/Pet";
@@ -22,6 +22,7 @@ const VIEWS: Record<string, Component<{ params: Record<string, string> }>> = {
   timebox: Timebox,
   notes: Notes,
   edit: EditTask,
+  details: TaskDetails,
   subtasks: Subtasks,
   threads: Threads,
   overlay: Overlay,

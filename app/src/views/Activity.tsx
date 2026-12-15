@@ -10,12 +10,13 @@ const icons:Record<string,string>={BB:bb,Codex:codex,Claude:claude};
 export function ProviderIcon(props:{source:string}) {
  return <img class="provider-icon" src={icons[props.source]} alt={props.source} width="16" height="16"/>;
 }
+export const stateMarker=(status:string)=>status==="running"?"[>]":status==="waiting"?"[?]":status==="error"?"[!]":"[-]";
 export function ThreadRows(props:{sessions:Session[]}){
  return <div class="thread-rows"><For each={props.sessions} fallback={<div class="faint activity-empty">No recent activity</div>}>{session=>
   <Dynamic component={session.source==="BB"?"button":"div"} class="thread-row" type={session.source==="BB"?"button":undefined} title={`${session.source}: ${session.title}`} onClick={session.source==="BB"?()=>void call("open_bb",{thread_id:session.id}):undefined}>
    <ProviderIcon source={session.source}/>
    <div class="col grow" style={{gap:"2px"}}><span class="ellipsis thread-title">{session.title}</span><span class="faint ellipsis">{statusLabel(session.status)}{session.action?` · ${session.action}`:""}</span></div>
-   <span class={`activity-dot ${session.status}`} aria-label={statusLabel(session.status)}/>
+   <span class={`state-marker ${session.status}`} role="img" title={statusLabel(session.status)} aria-label={statusLabel(session.status)}>{stateMarker(session.status)}</span>
   </Dynamic>
  }</For></div>;
 }

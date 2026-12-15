@@ -98,3 +98,6 @@ button.fa-btn-primary:active { background-color: #c9c9cf; }
 .focus-tools { padding: 3px 0; }
 .guard-warning { color: #e9a23b; }
 .companion-panel .live-agent { border-top: 1px solid #2a313d; padding: 4px 0 1px; margin-top: 3px; }
+.state-marker { font-family: monospace; font-size: 11px; color: #38bdf8; }
+button.task-title-open { background: transparent; border: 0; padding: 3px 0; }
+button.task-title-open:hover { background-color: #1e242e; }

@@ -149,6 +149,7 @@ pub async fn open_window(
         "step" => "step",
         "notes" => "notes",
         "edit" => "edit",
+        "details" => "details",
         "subtasks" => "subtasks",
         "threads" => "threads",
         "pets" => "pets",

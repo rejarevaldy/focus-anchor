@@ -30,9 +30,6 @@ impl ImagePicker {
     pub fn new(parent: &gtk::Dialog, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
         Self::build(parent, notes, initial, false)
     }
-    pub fn readonly(parent: &gtk::Dialog, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
-        Self::build(parent, notes, initial, true)
-    }
     fn build(
         parent: &gtk::Dialog,
         notes: &gtk::TextView,

@@ -343,6 +343,17 @@ impl Store {
         )?;
         Ok(())
     }
+    // Undo a completion: put the task back in its queue at its old position.
+    pub fn reopen(&self, id: i64, bucket: &str, position: i64) -> Result<()> {
+        if !["today", "inbox"].contains(&bucket) {
+            return Err("Invalid queue".into());
+        }
+        self.conn.execute(
+            "UPDATE tasks SET bucket=?1,position=?2,completed_at=NULL WHERE id=?3",
+            params![bucket, position, id],
+        )?;
+        Ok(())
+    }
     pub fn focus(&self, id: i64) -> Result<()> {
         let pos: i64 = self.conn.query_row(
             "SELECT COALESCE(MIN(position),0)-10 FROM tasks WHERE bucket='today'",

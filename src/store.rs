@@ -40,6 +40,8 @@ pub struct ThreadLink {
 pub struct Store {
     pub conn: Connection,
 }
+// Tables a deleted task is restored from, parents first.
+const TRASH: [&str; 4] = ["tasks", "subtasks", "task_threads", "task_images"];
 fn now() -> String {
     Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
 }
@@ -465,6 +467,37 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    // Delete, keeping one copy in connection-local temp tables so Undo can restore it.
+    pub fn trash(&mut self, id: i64) -> Result<()> {
+        for table in TRASH {
+            self.conn.execute_batch(&format!(
+                "CREATE TEMP TABLE IF NOT EXISTS trash_{table} AS SELECT * FROM main.{table} WHERE 0;
+                 DELETE FROM trash_{table};"
+            ))?;
+            let key = if table == "tasks" { "id" } else { "task_id" };
+            self.conn.execute(
+                &format!("INSERT INTO trash_{table} SELECT * FROM main.{table} WHERE {key}=?1"),
+                [id],
+            )?;
+        }
+        self.delete(id)
+    }
+    pub fn restore(&mut self, id: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for table in TRASH {
+            let key = if table == "tasks" { "id" } else { "task_id" };
+            let restored = tx.execute(
+                &format!("INSERT INTO main.{table} SELECT * FROM trash_{table} WHERE {key}=?1"),
+                [id],
+            )?;
+            if table == "tasks" && restored == 0 {
+                return Err("Nothing to restore".into());
+            }
+            tx.execute(&format!("DELETE FROM trash_{table}"), [])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn subtasks(&self, id: i64) -> Result<Vec<Subtask>> {
         Ok(self
             .conn
@@ -627,6 +660,32 @@ mod tests {
         }
         s.delete(id).unwrap();
         assert!(s.links(id).unwrap().is_empty());
+    }
+    #[test]
+    fn trash_restores_task_with_children() {
+        let mut s = Store::memory().unwrap();
+        let first = s
+            .add("First", "support", "inbox", "", "", "", false)
+            .unwrap();
+        let id = s
+            .add("Work", "major", "inbox", "", "Notes", "", false)
+            .unwrap();
+        s.add_subtask(id, "Check").unwrap();
+        s.link(id, "@thread:thr_test", "Task thread").unwrap();
+        s.reorder(&[id, first]).unwrap();
+        s.trash(id).unwrap();
+        assert!(s.get(id).unwrap().is_none());
+        assert!(s.subtasks(id).unwrap().is_empty());
+        s.restore(id).unwrap();
+        let task = s.get(id).unwrap().unwrap();
+        assert_eq!(
+            (task.bucket.as_str(), task.description.as_str()),
+            ("inbox", "Notes")
+        );
+        assert_eq!(s.list("inbox").unwrap()[0].id, id);
+        assert_eq!(s.subtasks(id).unwrap().len(), 1);
+        assert_eq!(s.links(id).unwrap().len(), 1);
+        assert!(s.restore(id).is_err());
     }
     #[test]
     fn ordering_and_settings() {

@@ -41,6 +41,7 @@ entry:focus { border-color: #38bdf8; box-shadow: inset 0 0 0 1px #38bdf8; }
 entry:drop(active), entry.invalid { border-color: #f08a91; }
 entry selection, textview text selection { background-color: #426078; color: #ffffff; }
 entry placeholder { color: #8a93a3; }
+menu, menuitem { font-family: "Inter", "Cantarell", "Segoe UI", sans-serif; font-size: 12px; }
 menu { border-radius: 2px; background-color: #1e242e; border: 1px solid #2a313d; padding: 4px; }
 menuitem { border-radius: 0; padding: 6px 12px; }
 menuitem:hover { background-color: #2a313d; }
@@ -85,10 +86,23 @@ progressbar.focus-progress progress { min-height: 3px; background-color: #38bdf8
 .guard-warning { color: #e9a23b; }
 .task-body { padding: 2px 0 4px; }
 .meta-line { padding: 4px 12px 2px; font-size: 12px; color: #94a3b8; }
-.task-line { min-height: 28px; padding: 0 8px 0 12px; }
+.task-line { min-height: 28px; padding: 0 12px; }
 button.task-title-open { background: transparent; border: 0; padding: 3px 2px; border-radius: 0; }
 button.task-title-open:hover { background-color: transparent; }
 .task-line:hover { background-color: #171c23; }
+/* Keyboard cursor: a 2px accent edge. Drag: a 2px accent line where the row lands. */
+.task-line.cursor { background-color: #1a2029; box-shadow: inset 2px 0 #38bdf8; }
+.task-line button.task-title-open:focus { outline-style: none; }
+.task-line.drop-before { box-shadow: inset 0 2px #38bdf8; }
+.task-line.drop-after { box-shadow: inset 0 -2px #38bdf8; }
+.task-line.cursor.drop-before { box-shadow: inset 2px 0 #38bdf8, inset 0 2px #38bdf8; }
+.task-line.cursor.drop-after { box-shadow: inset 2px 0 #38bdf8, inset 0 -2px #38bdf8; }
+.task-line.dragging .task-title { color: #64748b; }
+.list-tabs { padding: 2px 8px 0; }
+button.list-tab { min-height: 24px; padding: 0 4px; margin-right: 6px; border: 0; border-radius: 0; background: transparent; color: #94a3b8; font-size: 12px; }
+button.list-tab:hover { background-color: transparent; color: #e8ecf1; }
+button.list-tab.active { color: #e8ecf1; box-shadow: inset 0 -2px #38bdf8; }
+button.list-tab.drop-target { color: #38bdf8; box-shadow: inset 0 -2px #38bdf8; }
 .task-title { font-size: 13px; color: #e8ecf1; }
 .hint { font-size: 11px; color: #94a3b8; }
 .hint-now { font-size: 11px; color: #38bdf8; font-weight: 600; }

@@ -189,6 +189,21 @@ struct Undo {
     remaining: u64,
     running: bool,
     progress: String,
+    deleted: bool,
+}
+// A task row being dragged; `target` is where it lands on release.
+struct RowDrag {
+    id: i64,
+    start: f64,
+    active: bool,
+    target: Option<DropAt>,
+}
+#[derive(Clone, PartialEq, Debug)]
+enum DropAt {
+    // Into `bucket`, before task `before` (None = at the end).
+    Row { bucket: String, before: Option<i64> },
+    // Onto a list tab: move to the end of that list.
+    Tab(String),
 }
 pub struct View {
     app: gtk::Application,
@@ -234,7 +249,13 @@ pub struct View {
     progress_id: Cell<Option<i64>>,
     date_label: gtk::Label,
     task_preview: gtk::Box,
+    list_bar: gtk::Box,
     body_view: gtk::ScrolledWindow,
+    // Rows on screen in display order: (task id, bucket, row widget).
+    shown: RefCell<Vec<(i64, String, gtk::Widget)>>,
+    cursor: Cell<Option<i64>>,
+    row_drag: RefCell<Option<RowDrag>>,
+    drag_click: Cell<bool>,
     open_card: Cell<Option<i64>>,
     card: RefCell<Option<CardFields>>,
     card_save: RefCell<Option<glib::SourceId>>,
@@ -245,6 +266,7 @@ pub struct View {
     toast_label: gtk::Label,
     toast_actions: gtk::Box,
     toast_note: gtk::Entry,
+    toast_note_button: gtk::Button,
     toast_task: Cell<Option<i64>>,
     toast_timer: RefCell<Option<glib::SourceId>>,
     undo: RefCell<Option<Undo>>,
@@ -401,6 +423,8 @@ impl View {
         add_entry.set_no_show_all(true);
         let task_preview = gtk::Box::new(Vertical, 0);
         class(&task_preview, "task-body");
+        let list_bar = gtk::Box::new(Horizontal, 0);
+        class(&list_bar, "list-tabs");
         let pet_cards = gtk::Box::new(Vertical, 0);
         pet_cards.set_no_show_all(true);
         class(&pet_cards, "task-body");
@@ -435,6 +459,7 @@ impl View {
         panel.pack_start(&strip, false, false, 0);
         panel.pack_start(&guard_row, false, false, 0);
         panel.pack_start(&banner, false, false, 0);
+        panel.pack_start(&list_bar, false, false, 0);
         panel.pack_start(&body_view, false, false, 0);
         panel.pack_start(&toast, false, false, 0);
 
@@ -678,7 +703,12 @@ impl View {
             progress_id: Cell::new(None),
             date_label,
             task_preview,
+            list_bar,
             body_view,
+            shown: RefCell::new(Vec::new()),
+            cursor: Cell::new(None),
+            row_drag: RefCell::new(None),
+            drag_click: Cell::new(false),
             open_card: Cell::new(None),
             card: RefCell::new(None),
             card_save: RefCell::new(None),
@@ -689,6 +719,7 @@ impl View {
             toast_label,
             toast_actions,
             toast_note: toast_note.clone(),
+            toast_note_button: add_note.clone(),
             toast_task: Cell::new(None),
             toast_timer: RefCell::new(None),
             undo: RefCell::new(None),
@@ -838,6 +869,7 @@ impl View {
             }
         });
         let menu = gtk::Menu::new();
+        menu.set_reserve_toggle_size(false);
         for (text, op) in [
             ("All tasks", 10),
             ("Calendar", 8),
@@ -1138,6 +1170,19 @@ impl View {
                 glib::Propagation::Proceed
             });
         }
+        // Focus moving to something outside the highlighted row (the add entry,
+        // a header button) ends the keyboard highlight.
+        let weak = Rc::downgrade(&view);
+        view.pet.connect_set_focus(move |_, widget| {
+            if let Some(v) = weak.upgrade()
+                && let Some(widget) = widget
+                && let Some(id) = v.cursor.get()
+                && !v.row_contains(id, widget)
+            {
+                v.cursor.set(None);
+                v.paint_cursor();
+            }
+        });
         view.pet
             .add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
         // A click that reaches the window was outside the open card: close and save it.
@@ -1469,6 +1514,14 @@ impl View {
             }
             return true;
         }
+        if !in_queue
+            && !self.expanded.get()
+            && !self.minimized.get()
+            && !self.compact_pet()
+            && self.task_key(key, modifiers)
+        {
+            return true;
+        }
         if key == constants::Escape {
             if in_queue {
                 self.queue.hide();
@@ -1486,10 +1539,82 @@ impl View {
             } else if self.compact_pet() && self.controls_open.get() {
                 self.controls_open.set(false);
                 self.sync_companion_layout();
+            } else if self.cursor.get().is_some() {
+                self.set_cursor(None);
             }
             return true;
         }
         false
+    }
+    // Task list keys. Alt+Up/Down move the open or highlighted task; while
+    // typing in a field, everything else belongs to the field.
+    fn task_key(self: &Rc<Self>, key: gdk::keys::Key, modifiers: gdk::ModifierType) -> bool {
+        use gdk::keys::constants;
+        let up = key == constants::Up || key == constants::KP_Up;
+        let down = key == constants::Down || key == constants::KP_Down;
+        if modifiers.contains(gdk::ModifierType::MOD1_MASK) {
+            if let Some(id) = self.open_card.get().or(self.cursor.get())
+                && (up || down)
+            {
+                self.move_task_by(id, if up { -1 } else { 1 });
+                return true;
+            }
+            return false;
+        }
+        let focus = self.pet.focused_widget();
+        let typing = focus
+            .as_ref()
+            .is_some_and(|w| w.is::<gtk::Entry>() || w.is::<gtk::TextView>());
+        let in_card = self
+            .open_card
+            .get()
+            .zip(focus.as_ref())
+            .is_some_and(|(id, w)| self.row_contains(id, w));
+        if typing
+            || in_card
+            || modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SUPER_MASK)
+        {
+            return false;
+        }
+        if up || down {
+            self.move_cursor(if up { -1 } else { 1 });
+            return true;
+        }
+        // Row keys act only while focus is on the highlighted row itself.
+        let Some(id) = self.cursor.get().filter(|id| {
+            self.open_card.get() != Some(*id)
+                && self
+                    .pet
+                    .focused_widget()
+                    .is_none_or(|w| self.row_contains(*id, &w))
+        }) else {
+            return false;
+        };
+        if key == constants::Return || key == constants::KP_Enter {
+            self.open_card(id);
+        } else if key == constants::space {
+            let next = self.neighbor(id);
+            self.complete_task(id);
+            self.set_cursor(next);
+        } else if key == constants::Delete || key == constants::KP_Delete {
+            let next = self.neighbor(id);
+            self.delete_task(id);
+            self.set_cursor(next);
+        } else if key == constants::Menu
+            || (key == constants::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK))
+        {
+            if let Some(row) = self.row_widget(id) {
+                self.row_menu(id).popup_at_widget(
+                    &row,
+                    gdk::Gravity::SouthWest,
+                    gdk::Gravity::NorthWest,
+                    None,
+                );
+            }
+        } else {
+            return false;
+        }
+        true
     }
     fn is_focus_mode(&self) -> bool {
         self.mode.active_id().as_deref() != Some("tasks")
@@ -1507,6 +1632,8 @@ impl View {
         }
         self.minimized.set(minimized);
         self.body_view.set_visible(!minimized);
+        self.list_bar
+            .set_visible(!minimized && !self.expanded.get());
         if let Some(image) = self
             .minimize
             .image()
@@ -1546,6 +1673,12 @@ impl View {
         }
         self.controls_open.set(true);
         self.sync_companion_layout();
+        self.add_entry
+            .set_placeholder_text(Some(if self.list_view() == "inbox" {
+                "New Inbox task, Enter to add"
+            } else {
+                "New task, Enter to add"
+            }));
         self.add_entry.show();
         self.refresh_task_preview();
         self.add_entry.grab_focus();
@@ -1560,10 +1693,15 @@ impl View {
         if title.is_empty() {
             return;
         }
+        let bucket = if self.list_view() == "inbox" {
+            "inbox"
+        } else {
+            "today"
+        };
         let result = self
             .store
             .borrow_mut()
-            .add(&title, "support", "today", "", "", "", false);
+            .add(&title, "support", bucket, "", "", "", false);
         match result {
             Ok(_) => {
                 self.add_entry.set_text("");
@@ -1584,6 +1722,12 @@ impl View {
         self.add_entry.set_text("");
         self.add_entry.hide();
         self.open_card.set(Some(id));
+        if !self.visible_tasks().iter().any(|t| t.id == id)
+            && let Some(task) = self.store.borrow().get(id).ok().flatten()
+            && task.bucket != "done"
+        {
+            self.prefs.borrow_mut()["list"] = json!(task.bucket);
+        }
         if self.expanded.get() {
             self.expanded.set(false);
             self.refresh_pet_cards();
@@ -1684,40 +1828,98 @@ impl View {
             self.mark_progress(Some(id));
         }
     }
-    // Tasks body: "N left today", rows or the open card, then "Done today".
+    // The selected list: "today", "inbox", or "all".
+    fn list_view(&self) -> String {
+        match self.prefs.borrow()["list"].as_str() {
+            Some(name @ ("inbox" | "all")) => name.to_owned(),
+            _ => "today".to_owned(),
+        }
+    }
+    fn set_list_view(self: &Rc<Self>, name: &str) {
+        if self.list_view() == name {
+            return;
+        }
+        self.prefs.borrow_mut()["list"] = json!(name);
+        self.persist();
+        self.refresh_task_preview();
+    }
+    // Open tasks of the selected list in display order, with their bucket.
+    fn visible_tasks(&self) -> Vec<Task> {
+        let store = self.store.borrow();
+        match self.list_view().as_str() {
+            "all" => {
+                let mut tasks = store.list("today").unwrap_or_default();
+                tasks.extend(store.list("inbox").unwrap_or_default());
+                tasks
+            }
+            name => store.list(name).unwrap_or_default(),
+        }
+    }
+    // List switcher: Today N · Inbox N · All. Rows can be dropped on a tab.
+    fn refresh_list_bar(self: &Rc<Self>) {
+        clear(&self.list_bar);
+        let view = self.list_view();
+        let count = |bucket| self.store.borrow().list(bucket).map_or(0, |t| t.len());
+        for (name, text) in [
+            ("today", format!("Today {}", count("today"))),
+            ("inbox", format!("Inbox {}", count("inbox"))),
+            ("all", "All".to_owned()),
+        ] {
+            let tab = button(&text, "list-tab");
+            tab.set_widget_name(&format!("tab-{name}"));
+            tab.set_tooltip_text(Some(match name {
+                "today" => "Today's tasks",
+                "inbox" => "Inbox: later, not planned for today",
+                _ => "Today, then Inbox",
+            }));
+            if name == view {
+                class(&tab, "active");
+            }
+            let weak = Rc::downgrade(self);
+            tab.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.set_list_view(name);
+                }
+            });
+            self.list_bar.pack_start(&tab, false, false, 0);
+        }
+        self.list_bar.show_all();
+    }
+    // Tasks body: list switcher, rows or the open card, then "Done today".
     fn refresh_task_preview(self: &Rc<Self>) {
         self.save_card();
         self.card.borrow_mut().take();
+        self.row_drag.borrow_mut().take();
+        self.shown.borrow_mut().clear();
         clear(&self.task_preview);
-        self.task_preview.set_visible(!self.expanded.get());
-        if self.expanded.get() {
+        let expanded = self.expanded.get();
+        self.task_preview.set_visible(!expanded);
+        self.list_bar
+            .set_visible(!expanded && !self.minimized.get());
+        if expanded {
             self.fit_body();
             return;
         }
-        let tasks = self.store.borrow().list("today").unwrap_or_default();
-        if self
-            .open_card
-            .get()
-            .is_some_and(|id| !tasks.iter().any(|t| t.id == id))
-        {
-            self.open_card.set(None);
-        }
+        self.refresh_list_bar();
+        let view = self.list_view();
+        let tasks = self.visible_tasks();
+        let visible = |id: Option<i64>| id.filter(|id| tasks.iter().any(|t| t.id == *id));
+        self.open_card.set(visible(self.open_card.get()));
+        self.cursor.set(visible(self.cursor.get()));
         let now = if self.is_focus_mode() {
             self.timer.borrow().active
         } else {
             self.progress_id.get()
         };
-        if !tasks.is_empty() {
-            self.task_preview.pack_start(
-                &label(&format!("{} left today", tasks.len()), "meta-line"),
-                false,
-                false,
-                0,
-            );
-        } else if !self.add_entry.get_visible() {
+        if tasks.is_empty() && !self.add_entry.get_visible() {
             let empty = gtk::Box::new(Horizontal, 4);
             class(&empty, "empty-line");
-            empty.pack_start(&label("Nothing planned.", "hint"), false, false, 0);
+            let text = match view.as_str() {
+                "inbox" => "Inbox is empty.",
+                "all" => "No open tasks.",
+                _ => "Nothing planned.",
+            };
+            empty.pack_start(&label(text, "hint"), false, false, 0);
             let add = button("Add a task", "link");
             let weak = Rc::downgrade(self);
             add.connect_clicked(move |_| {
@@ -1728,13 +1930,35 @@ impl View {
             empty.pack_start(&add, false, false, 0);
             self.task_preview.pack_start(&empty, false, false, 0);
         }
+        let mut group = "";
         for task in &tasks {
-            let row = if self.open_card.get() == Some(task.id) {
-                self.task_card(task, now == Some(task.id))
+            if view == "all" && group != task.bucket {
+                group = if task.bucket == "today" {
+                    "today"
+                } else {
+                    "inbox"
+                };
+                let name = if group == "today" { "Today" } else { "Inbox" };
+                self.task_preview
+                    .pack_start(&label(name, "group-label"), false, false, 0);
+            }
+            let (row, target) = if self.open_card.get() == Some(task.id) {
+                let card = self.task_card(task, now == Some(task.id));
+                (card.clone(), card)
             } else {
                 self.task_line(task, now == Some(task.id))
             };
+            self.shown
+                .borrow_mut()
+                .push((task.id, task.bucket.clone(), target));
             self.task_preview.pack_start(&row, false, false, 0);
+        }
+        if view == "inbox" {
+            for child in self.task_preview.children() {
+                child.show_all();
+            }
+            self.after_rows();
+            return;
         }
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let done = self
@@ -1778,7 +2002,317 @@ impl View {
         for child in self.task_preview.children() {
             child.show_all();
         }
+        self.after_rows();
+    }
+    // Size the body, restore keyboard focus lost to the rebuild, and keep the
+    // open card or cursor row in view.
+    fn after_rows(self: &Rc<Self>) {
         self.fit_body();
+        let id = self.open_card.get().or(self.cursor.get());
+        if self.open_card.get().is_none()
+            && self.pet.focused_widget().is_none()
+            && let Some(id) = self.cursor.get()
+        {
+            self.focus_row(id);
+        }
+        self.paint_cursor();
+        if let Some(id) = id {
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(v) = weak.upgrade() {
+                    v.reveal(id);
+                }
+            });
+        }
+    }
+    fn row_widget(&self, id: i64) -> Option<gtk::Widget> {
+        self.shown
+            .borrow()
+            .iter()
+            .find(|(row, _, _)| *row == id)
+            .map(|(_, _, widget)| widget.clone())
+    }
+    // Scroll the body so a row (or the open card) is fully visible.
+    fn reveal(&self, id: i64) {
+        let Some(widget) = self.row_widget(id) else {
+            return;
+        };
+        if let Some(body) = self.task_preview.parent()
+            && let Some((_, y)) = widget.translate_coordinates(&body, 0, 0)
+        {
+            let height = widget.allocated_height();
+            self.body_view
+                .vadjustment()
+                .clamp_page(f64::from(y), f64::from(y + height));
+        }
+    }
+    fn paint_cursor(&self) {
+        let cursor = self.cursor.get();
+        for (id, _, widget) in self.shown.borrow().iter() {
+            let style = widget.style_context();
+            if cursor == Some(*id) {
+                style.add_class("cursor");
+            } else {
+                style.remove_class("cursor");
+            }
+        }
+    }
+    // Give keyboard focus to a row's title so Tab and screen readers follow the cursor.
+    fn focus_row(&self, id: i64) {
+        if let Some(open) = self.row_title(id) {
+            open.grab_focus();
+        }
+    }
+    fn row_contains(&self, id: i64, widget: &gtk::Widget) -> bool {
+        self.row_widget(id)
+            .is_some_and(|row| *widget == row || widget.is_ancestor(&row))
+    }
+    fn row_title(&self, id: i64) -> Option<gtk::Widget> {
+        self.row_widget(id)?
+            .downcast::<gtk::Container>()
+            .ok()?
+            .children()
+            .into_iter()
+            .find(|w| w.style_context().has_class("task-title-open"))
+    }
+    fn set_cursor(&self, id: Option<i64>) {
+        self.cursor.set(id);
+        self.paint_cursor();
+        if let Some(id) = id {
+            self.focus_row(id);
+            self.reveal(id);
+        }
+    }
+    fn move_cursor(&self, step: i32) {
+        let ids = self
+            .shown
+            .borrow()
+            .iter()
+            .map(|(id, _, _)| *id)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return;
+        }
+        let next = match self
+            .cursor
+            .get()
+            .or(self.open_card.get())
+            .and_then(|id| ids.iter().position(|n| *n == id))
+        {
+            Some(index) => (index as i64 + i64::from(step)).clamp(0, ids.len() as i64 - 1) as usize,
+            None if step > 0 => 0,
+            None => ids.len() - 1,
+        };
+        self.set_cursor(Some(ids[next]));
+    }
+    // The row after `id` (or before it, at the end): where the cursor goes when `id` leaves.
+    fn neighbor(&self, id: i64) -> Option<i64> {
+        let shown = self.shown.borrow();
+        let index = shown.iter().position(|(row, _, _)| *row == id)?;
+        shown
+            .get(index + 1)
+            .or_else(|| index.checked_sub(1).and_then(|i| shown.get(i)))
+            .map(|(row, _, _)| *row)
+    }
+    // Reorder: put `id` into `bucket` before task `before` (None = at the end).
+    // Drag and drop, Alt+Up/Down, and the row menu all go through here.
+    fn drop_task(self: &Rc<Self>, id: i64, bucket: &str, before: Option<i64>) {
+        if before == Some(id) {
+            return;
+        }
+        let bucket = bucket.to_owned();
+        self.change(move |store| {
+            let task = store.get(id)?.ok_or("Task not found")?;
+            let mut ids = store
+                .list(&bucket)?
+                .into_iter()
+                .map(|t| t.id)
+                .filter(|t| *t != id)
+                .collect::<Vec<_>>();
+            if task.bucket != bucket {
+                store.move_bucket(id, &bucket)?;
+            }
+            let at = before
+                .and_then(|b| ids.iter().position(|t| *t == b))
+                .unwrap_or(ids.len());
+            ids.insert(at, id);
+            store.reorder(&ids)
+        });
+    }
+    fn move_task_by(self: &Rc<Self>, id: i64, step: i32) {
+        let Some(task) = self.store.borrow().get(id).ok().flatten() else {
+            return;
+        };
+        let ids = self
+            .store
+            .borrow()
+            .list(&task.bucket)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>();
+        let Some(index) = ids.iter().position(|t| *t == id) else {
+            return;
+        };
+        let before = if step < 0 {
+            match index.checked_sub(1) {
+                Some(i) => Some(ids[i]),
+                None => return,
+            }
+        } else if index + 1 < ids.len() {
+            ids.get(index + 2).copied()
+        } else {
+            return;
+        };
+        self.drop_task(id, &task.bucket, before);
+        if let Some(card) = self.card.borrow().as_ref() {
+            card.title.grab_focus();
+            card.title.set_position(-1);
+        } else {
+            self.set_cursor(Some(id));
+        }
+    }
+    fn begin_row_drag(&self, id: i64, start: f64) {
+        *self.row_drag.borrow_mut() = Some(RowDrag {
+            id,
+            start,
+            active: false,
+            target: None,
+        });
+    }
+    // Pointer at (x, y) in panel coordinates: mark the drop line or list tab.
+    fn drag_over(&self, x: i32, y: i32) {
+        let Some(id) = self.row_drag.borrow_mut().as_mut().map(|drag| {
+            drag.active = true;
+            drag.id
+        }) else {
+            return;
+        };
+        let within = |widget: &gtk::Widget| {
+            widget
+                .translate_coordinates(&self.panel, 0, 0)
+                .map(|(wx, wy)| {
+                    (
+                        wx,
+                        wy,
+                        wx + widget.allocated_width(),
+                        wy + widget.allocated_height(),
+                    )
+                })
+        };
+        for (row, _, widget) in self.shown.borrow().iter() {
+            let style = widget.style_context();
+            style.remove_class("drop-before");
+            style.remove_class("drop-after");
+            if *row == id {
+                style.add_class("dragging");
+            }
+        }
+        let mut target = None;
+        for tab in self.list_bar.children() {
+            tab.style_context().remove_class("drop-target");
+            let name = tab.widget_name();
+            let Some(bucket) = name.strip_prefix("tab-").filter(|b| *b != "all") else {
+                continue;
+            };
+            if target.is_none()
+                && within(&tab).is_some_and(|(l, t, r, b)| x >= l && x < r && y >= t && y < b)
+            {
+                class(&tab, "drop-target");
+                target = Some(DropAt::Tab(bucket.to_owned()));
+            }
+        }
+        if target.is_none() {
+            let shown = self.shown.borrow();
+            let mut previous: Option<&(i64, String, gtk::Widget)> = None;
+            for entry in shown.iter() {
+                let Some((_, top, _, bottom)) = within(&entry.2) else {
+                    continue;
+                };
+                if y < (top + bottom) / 2 {
+                    // Above the first row of a new group: end of the previous group.
+                    let gap = previous.filter(|p| p.1 != entry.1 && y < top);
+                    target = Some(match gap {
+                        Some(p) => {
+                            class(&p.2, "drop-after");
+                            DropAt::Row {
+                                bucket: p.1.clone(),
+                                before: None,
+                            }
+                        }
+                        None => {
+                            class(&entry.2, "drop-before");
+                            DropAt::Row {
+                                bucket: entry.1.clone(),
+                                before: Some(entry.0),
+                            }
+                        }
+                    });
+                    break;
+                }
+                previous = Some(entry);
+            }
+            if target.is_none()
+                && let Some(last) = previous
+            {
+                class(&last.2, "drop-after");
+                target = Some(DropAt::Row {
+                    bucket: last.1.clone(),
+                    before: None,
+                });
+            }
+            // Dropping a row just above or below itself changes nothing: hide the line.
+            if let Some(DropAt::Row { bucket, before }) = &target {
+                let ids = shown
+                    .iter()
+                    .filter(|e| &e.1 == bucket)
+                    .map(|e| e.0)
+                    .collect::<Vec<_>>();
+                let at = before
+                    .and_then(|b| ids.iter().position(|t| *t == b))
+                    .unwrap_or(ids.len());
+                if ids
+                    .iter()
+                    .position(|t| *t == id)
+                    .is_some_and(|index| at == index || at == index + 1)
+                {
+                    for entry in shown.iter() {
+                        entry.2.style_context().remove_class("drop-before");
+                        entry.2.style_context().remove_class("drop-after");
+                    }
+                    target = None;
+                }
+            }
+        }
+        if let Some(drag) = self.row_drag.borrow_mut().as_mut() {
+            drag.target = target;
+        }
+    }
+    // Release: apply the drop, if any, and clear the indicator.
+    fn drop_dragged(self: &Rc<Self>) {
+        let Some(drag) = self.row_drag.borrow_mut().take() else {
+            return;
+        };
+        match drag.target {
+            Some(DropAt::Row { bucket, before }) => self.drop_task(drag.id, &bucket, before),
+            Some(DropAt::Tab(bucket)) => {
+                let moved = self
+                    .store
+                    .borrow()
+                    .get(drag.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.bucket != bucket);
+                if moved {
+                    self.drop_task(drag.id, &bucket, None);
+                    let name = if bucket == "today" { "Today" } else { "Inbox" };
+                    self.show_toast(&format!("Moved to {name}"), false, 2);
+                } else {
+                    self.refresh_task_preview();
+                }
+            }
+            None => self.refresh_task_preview(),
+        }
     }
     // The window takes its minimum size, so give the body its natural height (capped).
     fn fit_body(&self) {
@@ -1789,12 +2323,14 @@ impl View {
         self.body_view.set_min_content_height(natural.min(420));
         self.pet.resize(1, 1);
     }
-    fn task_line(self: &Rc<Self>, task: &Task, now: bool) -> gtk::Widget {
+    // One task row: (widget to pack, the row itself). The title opens the card
+    // on click and reorders on drag; right-click opens the row menu.
+    fn task_line(self: &Rc<Self>, task: &Task, now: bool) -> (gtk::Widget, gtk::Widget) {
         let row = gtk::Box::new(Horizontal, 8);
         class(&row, "task-line");
         let id = task.id;
         let check = gtk::CheckButton::new();
-        check.set_tooltip_text(Some("Mark done"));
+        check.set_tooltip_text(Some("Mark done · Space"));
         if let Some(accessible) = check.accessible() {
             gtk::atk::prelude::AtkObjectExt::set_name(
                 &accessible,
@@ -1814,13 +2350,107 @@ impl View {
         let open = gtk::Button::new();
         class(&open, "task-title-open");
         open.set_relief(gtk::ReliefStyle::None);
-        open.set_tooltip_text(Some(&task.title));
         open.add(&title);
+        // Full title as a tooltip only when it is cut off.
+        open.set_has_tooltip(true);
+        let full = task.title.clone();
+        open.connect_query_tooltip(move |open, _, _, _, tooltip| {
+            let cut = open
+                .child()
+                .and_then(|child| child.downcast::<gtk::Label>().ok())
+                .and_then(|label| label.layout())
+                .is_some_and(|layout| layout.is_ellipsized());
+            if cut {
+                tooltip.set_text(Some(&full));
+            }
+            cut
+        });
+        open.add_events(gdk::EventMask::BUTTON1_MOTION_MASK);
+        let weak = Rc::downgrade(self);
+        open.connect_button_press_event(move |_, event| {
+            if event.button() == 1
+                && event.event_type() == gdk::EventType::ButtonPress
+                && let Some(v) = weak.upgrade()
+            {
+                v.begin_row_drag(id, event.root().1);
+            }
+            glib::Propagation::Proceed
+        });
+        let weak = Rc::downgrade(self);
+        open.connect_motion_notify_event(move |open, event| {
+            let Some(v) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let pending = v
+                .row_drag
+                .borrow()
+                .as_ref()
+                .map(|drag| drag.active || (event.root().1 - drag.start).abs() > 6.);
+            if pending != Some(true) || !event.state().contains(gdk::ModifierType::BUTTON1_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            let (x, y) = event.position();
+            let (x, y) = (x as i32, y as i32);
+            if let Some((px, py)) = open.translate_coordinates(&v.panel, x, y) {
+                v.drag_over(px, py);
+            }
+            // Near the top or bottom edge of a long list: scroll.
+            if let Some((_, vy)) = open.translate_coordinates(&v.body_view, x, y) {
+                let height = v.body_view.allocated_height();
+                let step = if vy < 24 {
+                    -12.
+                } else if vy > height - 24 {
+                    12.
+                } else {
+                    0.
+                };
+                if step != 0. {
+                    let adjustment = v.body_view.vadjustment();
+                    adjustment.set_value(adjustment.value() + step);
+                }
+            }
+            glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(self);
+        open.connect_button_release_event(move |_, event| {
+            if event.button() == 1
+                && let Some(v) = weak.upgrade()
+            {
+                let active = v.row_drag.borrow().as_ref().is_some_and(|d| d.active);
+                if active {
+                    // The button may still emit "clicked"; drop after it, and ignore that click.
+                    v.drag_click.set(true);
+                    let weak = Rc::downgrade(&v);
+                    glib::idle_add_local_once(move || {
+                        if let Some(v) = weak.upgrade() {
+                            v.drag_click.set(false);
+                            v.drop_dragged();
+                        }
+                    });
+                } else {
+                    v.row_drag.borrow_mut().take();
+                }
+            }
+            glib::Propagation::Proceed
+        });
         let weak = Rc::downgrade(self);
         open.connect_clicked(move |_| {
-            if let Some(v) = weak.upgrade() {
+            if let Some(v) = weak.upgrade()
+                && !v.drag_click.replace(false)
+            {
                 v.open_card(id);
             }
+        });
+        let weak = Rc::downgrade(self);
+        open.connect_focus_in_event(move |_, _| {
+            if let Some(v) = weak.upgrade()
+                && v.pet.gets_focus_visible()
+                && v.cursor.get() != Some(id)
+            {
+                v.cursor.set(Some(id));
+                v.paint_cursor();
+            }
+            glib::Propagation::Proceed
         });
         row.pack_start(&open, true, true, 0);
         if let Ok(items) = self.store.borrow().subtasks(id)
@@ -1837,7 +2467,81 @@ impl View {
         if now {
             row.pack_start(&hint("now", "hint-now"), false, false, 0);
         }
-        row.upcast()
+        let area = gtk::EventBox::new();
+        area.set_visible_window(false);
+        area.add(&row);
+        area.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
+        let weak = Rc::downgrade(self);
+        area.connect_button_press_event(move |_, event| {
+            if event.button() != 3 {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(v) = weak.upgrade() {
+                v.row_menu(id).popup_at_pointer(Some(event));
+            }
+            glib::Propagation::Stop
+        });
+        // Keep the release from reaching the window, which opens the panel menu.
+        area.connect_button_release_event(|_, event| {
+            if event.button() == 3 {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        (area.upcast(), row.upcast())
+    }
+    // Right-click menu for a task row: move, schedule, focus, delete (with Undo).
+    fn row_menu(self: &Rc<Self>, id: i64) -> gtk::Menu {
+        let menu = gtk::Menu::new();
+        menu.set_reserve_toggle_size(false);
+        let bucket = self
+            .store
+            .borrow()
+            .get(id)
+            .ok()
+            .flatten()
+            .map(|t| t.bucket)
+            .unwrap_or_default();
+        let target = if bucket == "today" { "inbox" } else { "today" };
+        let items = [
+            (
+                if target == "today" {
+                    "Move to Today"
+                } else {
+                    "Move to Inbox"
+                },
+                0,
+            ),
+            ("Schedule…", 1),
+            ("Focus on this", 2),
+            ("", 4),
+            ("Delete", 3),
+        ];
+        for (title, action) in items {
+            if title.is_empty() {
+                menu.append(&gtk::SeparatorMenuItem::new());
+                continue;
+            }
+            let item = gtk::MenuItem::with_label(title);
+            let weak = Rc::downgrade(self);
+            item.connect_activate(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    match action {
+                        0 => v.drop_task(id, target, None),
+                        1 => {
+                            v.close_card();
+                            v.edit_task(Some(id), false);
+                        }
+                        2 => v.focus_on(id),
+                        _ => v.delete_task(id),
+                    }
+                }
+            });
+            menu.append(&item);
+        }
+        menu.show_all();
+        menu
     }
     // Inline editor: title, notes, subtasks, Focus on this. Changes autosave.
     fn task_card(self: &Rc<Self>, task: &Task, now: bool) -> gtk::Widget {
@@ -1955,7 +2659,7 @@ impl View {
         if now {
             footer.pack_start(&hint("In focus now", "hint-now"), false, false, 0);
         } else {
-            let focus = button("Focus on this", "fa-btn");
+            let focus = button("Focus on this", "link");
             let weak = Rc::downgrade(self);
             focus.connect_clicked(move |_| {
                 if let Some(v) = weak.upgrade() {
@@ -2109,17 +2813,20 @@ impl View {
         };
         self.hide_toast();
         let result = {
-            let store = self.store.borrow();
-            store
-                .reopen(undo.id, &undo.bucket, undo.position)
-                .and_then(|()| {
-                    if undo.was_active {
-                        store.focus(undo.id)
-                    } else {
-                        Ok(())
-                    }
-                })
-                .and_then(|()| store.set("task_in_progress", &undo.progress))
+            let mut store = self.store.borrow_mut();
+            if undo.deleted {
+                store.restore(undo.id)
+            } else {
+                store.reopen(undo.id, &undo.bucket, undo.position)
+            }
+            .and_then(|()| {
+                if undo.was_active {
+                    store.focus(undo.id)
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|()| store.set("task_in_progress", &undo.progress))
         };
         match result {
             Ok(()) => {
@@ -3454,6 +4161,7 @@ impl View {
     }
     fn quick_menu(self: &Rc<Self>, event: &gdk::EventButton) {
         let menu = gtk::Menu::new();
+        menu.set_reserve_toggle_size(false);
         for (title, action) in [
             ("Add task", 0),
             ("Tasks", 1),
@@ -3992,6 +4700,7 @@ impl View {
                         remaining: timer.remaining,
                         running: timer.running,
                         progress: store.setting("task_in_progress"),
+                        deleted: false,
                     },
                 )
             })
@@ -4024,8 +4733,45 @@ impl View {
                 if let Some((title, undo)) = snapshot {
                     *self.undo.borrow_mut() = Some(undo);
                     self.toast_task.set(Some(id));
+                    self.toast_note_button.show();
                     self.show_toast(&format!("Done · {title}"), true, 7);
                 }
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    // Delete without a dialog; the toast's Undo restores the task, notes, and subtasks.
+    fn delete_task(self: &Rc<Self>, id: i64) {
+        if self.open_card.get() == Some(id) {
+            self.save_card();
+            self.open_card.set(None);
+            self.card.borrow_mut().take();
+        }
+        let Some(task) = self.store.borrow().get(id).ok().flatten() else {
+            return;
+        };
+        let undo = {
+            let timer = self.timer.borrow();
+            Undo {
+                id,
+                bucket: task.bucket.clone(),
+                position: task.position,
+                was_active: timer.active == Some(id),
+                remaining: timer.remaining,
+                running: timer.running,
+                progress: self.store.borrow().setting("task_in_progress"),
+                deleted: true,
+            }
+        };
+        let result = self.store.borrow_mut().trash(id);
+        match result {
+            Ok(()) => {
+                self.refresh();
+                *self.undo.borrow_mut() = Some(undo);
+                self.toast_task.set(None);
+                self.toast_note_button.hide();
+                self.show_toast(&format!("Deleted · {}", task.title), true, 7);
             }
             Err(error) => self.fail(error),
         }
@@ -4382,7 +5128,11 @@ impl View {
                 .into_iter()
                 .filter_map(|w| w.downcast::<gtk::Box>().ok())
                 .find_map(|row| {
-                    let open = quick_button(&row, title)?;
+                    let open = with_class(&row, "task-title-open")
+                        .into_iter()
+                        .find(|open| texts(open).iter().any(|t| t == title))?
+                        .downcast()
+                        .ok()?;
                     let check = row.children().first()?.clone().downcast().ok()?;
                     Some((check, open))
                 })
@@ -4427,6 +5177,98 @@ impl View {
                     }
                 }
             });
+        }
+        fn tab(view: &View, name: &str) -> Option<gtk::Button> {
+            view.list_bar
+                .children()
+                .into_iter()
+                .find(|w| w.widget_name() == format!("tab-{name}"))?
+                .downcast()
+                .ok()
+        }
+        fn has(widget: &impl IsA<gtk::Widget>, name: &str) -> bool {
+            widget.style_context().has_class(name)
+        }
+        fn ids(view: &View, bucket: &str) -> Vec<i64> {
+            view.store
+                .borrow()
+                .list(bucket)
+                .unwrap_or_default()
+                .iter()
+                .map(|t| t.id)
+                .collect()
+        }
+        fn shown(view: &View) -> Vec<i64> {
+            view.shown.borrow().iter().map(|(id, _, _)| *id).collect()
+        }
+        fn bucket(view: &View, id: i64) -> Option<String> {
+            view.store.borrow().get(id).ok().flatten().map(|t| t.bucket)
+        }
+        fn key(view: &Rc<View>, key: gdk::keys::Key, alt: bool) {
+            view.navigation_key(
+                key,
+                if alt {
+                    gdk::ModifierType::MOD1_MASK
+                } else {
+                    gdk::ModifierType::empty()
+                },
+                false,
+            );
+        }
+        // Feed a pointer event through GTK's normal dispatch, addressed to the
+        // widget's own input window, without moving the real pointer.
+        fn pointer(widget: &gtk::Widget, kind: gdk::EventType, x: f64, y: f64) {
+            use gtk::glib::translate::{IntoGlib, ToGlibPtr, ToGlibPtrMut};
+            let Some(parent) = widget.window() else {
+                return;
+            };
+            let input = parent
+                .children()
+                .into_iter()
+                .find(|w| unsafe {
+                    let mut data = std::ptr::null_mut();
+                    gdk::ffi::gdk_window_get_user_data(w.to_glib_none().0, &mut data);
+                    data == widget.as_ptr().cast()
+                })
+                .unwrap_or(parent);
+            let (_, ox, oy) = input.origin();
+            let (rx, ry) = (f64::from(ox) + x, f64::from(oy) + y);
+            let held = if kind == gdk::EventType::ButtonPress {
+                gdk::ModifierType::empty()
+            } else {
+                gdk::ModifierType::BUTTON1_MASK
+            };
+            let mut event = gdk::Event::new(kind);
+            let device = widget
+                .display()
+                .default_seat()
+                .and_then(|seat| seat.pointer());
+            unsafe {
+                let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+                if kind == gdk::EventType::MotionNotify {
+                    let motion = &mut (*raw).motion;
+                    motion.window = input.to_glib_full();
+                    (motion.x, motion.y, motion.x_root, motion.y_root) = (x, y, rx, ry);
+                    motion.state = held.into_glib();
+                } else {
+                    let button = &mut (*raw).button;
+                    button.window = input.to_glib_full();
+                    (button.x, button.y, button.x_root, button.y_root) = (x, y, rx, ry);
+                    button.state = held.into_glib();
+                    button.button = 1;
+                }
+                if let Some(device) = &device {
+                    gdk::ffi::gdk_event_set_device(raw, device.to_glib_none().0);
+                    gdk::ffi::gdk_event_set_source_device(raw, device.to_glib_none().0);
+                }
+            }
+            gtk::main_do_event(&mut event);
+        }
+        fn menu_item(menu: &gtk::Menu, name: &str) -> Option<gtk::MenuItem> {
+            menu.children()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::MenuItem>().ok())
+                .find(|item| item.label().as_deref() == Some(name))
         }
         fn notes_view(widget: &gtk::Widget) -> Option<gtk::TextView> {
             widgets(widget)
@@ -4596,7 +5438,7 @@ impl View {
                 v.task_preview.is_visible()
                     && !v.pet_cards.is_visible()
                     && v.pet_cards.children().is_empty()
-                    && texts(&v.task_preview).iter().any(|t| t == "1 left today"),
+                    && texts(&v.list_bar).iter().any(|t| t == "Today 1"),
             ));
             v.activity.emit_clicked();
             checks.push((
@@ -5248,6 +6090,348 @@ impl View {
                     && !v.toast.is_visible(),
             ));
             v.toggle.emit_clicked();
+
+            // Lists: Today / Inbox / All switcher, + adds to the selected list.
+            {
+                let mut store = v.store.borrow_mut();
+                for title in ["Read the GTK drag docs", "Plan the next release"] {
+                    let _ = store.add(title, "support", "inbox", "", "", "", false);
+                }
+            }
+            v.refresh();
+            settle(150);
+            let tab_text = |name: &str| {
+                tab(&v, name)
+                    .and_then(|b| b.label())
+                    .map(|l| l.to_string())
+                    .unwrap_or_default()
+            };
+            checks.push((
+                "List switcher shows Today, Inbox, and All with counts",
+                tab_text("today") == format!("Today {}", ids(&v, "today").len())
+                    && tab_text("inbox") == format!("Inbox {}", ids(&v, "inbox").len())
+                    && tab_text("all") == "All"
+                    && tab(&v, "today").is_some_and(|t| has(&t, "active"))
+                    && shown(&v) == ids(&v, "today"),
+            ));
+            let _ = v.screenshot(&dir.join("lists-today.png"));
+            if let Some(tab) = tab(&v, "inbox") {
+                tab.emit_clicked();
+            }
+            checks.push((
+                "Inbox tab shows only Inbox tasks and the choice persists",
+                shown(&v) == ids(&v, "inbox")
+                    && v.prefs.borrow()["list"] == "inbox"
+                    && tab(&v, "inbox").is_some_and(|t| has(&t, "active")),
+            ));
+            v.add_task.emit_clicked();
+            v.add_entry.set_text("Inbox via plus");
+            v.add_entry.emit_activate();
+            escape(&v);
+            let titles = |bucket: &str| {
+                v.store
+                    .borrow()
+                    .list(bucket)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|t| t.title)
+                    .collect::<Vec<_>>()
+            };
+            checks.push((
+                "Plus adds to the selected list",
+                titles("inbox").iter().any(|t| t == "Inbox via plus")
+                    && !titles("today").iter().any(|t| t == "Inbox via plus")
+                    && tab_text("inbox") == format!("Inbox {}", ids(&v, "inbox").len()),
+            ));
+            settle(150);
+            let _ = v.screenshot(&dir.join("lists-inbox.png"));
+            if let Some(tab) = tab(&v, "all") {
+                tab.emit_clicked();
+            }
+            let groups = with_class(&v.task_preview, "group-label")
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                .map(|l| l.text().to_string())
+                .collect::<Vec<_>>();
+            checks.push((
+                "All shows Today then Inbox under group labels",
+                groups == ["Today", "Inbox"]
+                    && shown(&v) == [ids(&v, "today"), ids(&v, "inbox")].concat(),
+            ));
+            settle(150);
+            let _ = v.screenshot(&dir.join("lists-all.png"));
+
+            // Drag to reorder: the same drag_over/drop_dragged path the pointer uses.
+            v.set_list_view("inbox");
+            settle(150);
+            let body = v.panel.clone().upcast::<gtk::Widget>();
+            let order = ids(&v, "inbox");
+            let last = *order.last().unwrap();
+            let first_row = v.row_widget(order[1]).unwrap();
+            let (x, y) = first_row
+                .translate_coordinates(&body, 8, 2)
+                .unwrap_or_default();
+            v.begin_row_drag(last, 0.);
+            v.drag_over(x, y);
+            let line = has(&first_row, "drop-before")
+                && v.row_widget(last).is_some_and(|row| has(&row, "dragging"));
+            settle(100);
+            let _ = v.screenshot(&dir.join("drag-indicator.png"));
+            v.drop_dragged();
+            let mut expected = vec![order[0], last];
+            expected.extend(&order[1..order.len() - 1]);
+            checks.push((
+                "Dragging a row shows a 2px drop line and persists the new order",
+                line && ids(&v, "inbox") == expected && shown(&v) == expected,
+            ));
+            settle(150);
+            // A real pointer drag on a title: press, move past the threshold, release.
+            let order = ids(&v, "inbox");
+            let mover = order[2];
+            let title = v.row_title(mover).unwrap();
+            let (_, top) = v
+                .row_widget(order[0])
+                .and_then(|row| row.translate_coordinates(&title, 0, 3))
+                .unwrap_or_default();
+            pointer(&title, gdk::EventType::ButtonPress, 10., 8.);
+            pointer(&title, gdk::EventType::MotionNotify, 10., 0.);
+            pointer(&title, gdk::EventType::MotionNotify, 10., f64::from(top));
+            pointer(&title, gdk::EventType::ButtonRelease, 10., f64::from(top));
+            settle(150);
+            let mut expected = vec![mover];
+            expected.extend(order.iter().filter(|id| **id != mover));
+            checks.push((
+                "A pointer drag on a title reorders without opening the card",
+                ids(&v, "inbox") == expected
+                    && v.open_card.get().is_none()
+                    && v.row_drag.borrow().is_none()
+                    && !v.drag_click.get(),
+            ));
+            settle(150);
+            let moved = ids(&v, "inbox")[0];
+            let today_tab = tab(&v, "today").unwrap();
+            let (x, y) = today_tab
+                .translate_coordinates(&body, 4, 4)
+                .unwrap_or_default();
+            v.begin_row_drag(moved, 0.);
+            v.drag_over(x, y);
+            let marked = has(&today_tab, "drop-target");
+            v.drop_dragged();
+            checks.push((
+                "Dropping a row on the Today tab moves it to Today",
+                marked && bucket(&v, moved).as_deref() == Some("today"),
+            ));
+
+            // Keyboard: Alt+Up/Down reorder; Up/Down/Enter/Space/Delete on the cursor.
+            v.set_list_view("today");
+            settle(150);
+            let order = ids(&v, "today");
+            let second = order[1];
+            v.set_cursor(Some(second));
+            key(&v, gdk::keys::constants::Up, true);
+            let raised = ids(&v, "today")[0] == second;
+            key(&v, gdk::keys::constants::Down, true);
+            checks.push((
+                "Alt+Up/Down reorders the highlighted task and persists",
+                raised && ids(&v, "today") == order && v.cursor.get() == Some(second),
+            ));
+            v.set_cursor(None);
+            key(&v, gdk::keys::constants::Down, false);
+            let first = v.cursor.get() == Some(order[0]);
+            key(&v, gdk::keys::constants::Down, false);
+            let next = v.cursor.get() == Some(order[1]);
+            key(&v, gdk::keys::constants::Up, false);
+            let back = v.cursor.get() == Some(order[0]);
+            let painted = v
+                .row_widget(order[0])
+                .is_some_and(|row| has(&row, "cursor"));
+            key(&v, gdk::keys::constants::Return, false);
+            let opened = v.open_card.get() == Some(order[0]) && !dialog_open();
+            escape(&v);
+            checks.push((
+                "Up/Down move a visible highlight and Enter opens the card",
+                first && next && back && painted && opened && v.open_card.get().is_none(),
+            ));
+            settle(100);
+            let _ = v.screenshot(&dir.join("keyboard-cursor.png"));
+            key(&v, gdk::keys::constants::Down, false);
+            let target = v.cursor.get().unwrap_or_default();
+            let neighbor = v.neighbor(target);
+            key(&v, gdk::keys::constants::space, false);
+            checks.push((
+                "Space completes the highlighted task and moves the highlight on",
+                bucket(&v, target).as_deref() == Some("done")
+                    && v.cursor.get() == neighbor
+                    && v.toast.is_visible()
+                    && v.toast_note_button.is_visible(),
+            ));
+            if let Some(undo) = quick_button(&v.toast, "Undo") {
+                undo.emit_clicked();
+            }
+            v.set_cursor(Some(target));
+            key(&v, gdk::keys::constants::Delete, false);
+            let deleted = bucket(&v, target).is_none()
+                && v.toast_label.text().starts_with("Deleted · ")
+                && !dialog_open();
+            if let Some(undo) = quick_button(&v.toast, "Undo") {
+                undo.emit_clicked();
+            }
+            checks.push((
+                "Delete removes the highlighted task and Undo restores it in place",
+                deleted && ids(&v, "today") == order,
+            ));
+            v.set_cursor(Some(target));
+            v.minimize.grab_focus();
+            key(&v, gdk::keys::constants::space, false);
+            checks.push((
+                "Focus leaving the row ends the highlight; Space then leaves tasks alone",
+                v.cursor.get().is_none() && bucket(&v, target).as_deref() == Some("today"),
+            ));
+
+            // Row menu: Move to Inbox, then Delete with Undo; no dialogs.
+            let victim = *order.last().unwrap();
+            let victim_title = v.store.borrow().get(victim).unwrap().unwrap().title;
+            let _ = v.store.borrow().add_subtask(victim, "Survives undo");
+            let menu = v.row_menu(victim);
+            let labels = menu
+                .children()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::MenuItem>().ok())
+                .filter_map(|item| item.label().map(|l| l.to_string()))
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>();
+            if let Some(row) = v.row_widget(victim) {
+                menu.popup_at_widget(&row, gdk::Gravity::SouthWest, gdk::Gravity::NorthWest, None);
+                settle(200);
+                if let Some(window) = menu.toplevel() {
+                    let _ = capture_widget(&window, &dir.join("row-menu.png"));
+                }
+                menu.popdown();
+            }
+            if let Some(item) = menu_item(&menu, "Move to Inbox") {
+                item.activate();
+            }
+            checks.push((
+                "Row menu lists move, schedule, focus, delete and moves to Inbox",
+                labels == ["Move to Inbox", "Schedule…", "Focus on this", "Delete"]
+                    && bucket(&v, victim).as_deref() == Some("inbox")
+                    && !dialog_open(),
+            ));
+            let position = v.store.borrow().get(victim).unwrap().unwrap().position;
+            if let Some(item) = menu_item(&v.row_menu(victim), "Delete") {
+                item.activate();
+            }
+            let deleted = bucket(&v, victim).is_none()
+                && v.toast.is_visible()
+                && v.toast_label.text() == format!("Deleted · {victim_title}")
+                && !v.toast_note_button.is_visible()
+                && quick_button(&v.toast, "Undo").is_some_and(|b| b.is_visible())
+                && !dialog_open();
+            settle(100);
+            let _ = v.screenshot(&dir.join("delete-toast.png"));
+            if let Some(undo) = quick_button(&v.toast, "Undo") {
+                undo.emit_clicked();
+            }
+            checks.push((
+                "Row menu Delete is immediate, and Undo restores the task and its subtasks",
+                deleted
+                    && v.store
+                        .borrow()
+                        .get(victim)
+                        .unwrap()
+                        .is_some_and(|t| t.bucket == "inbox" && t.position == position)
+                    && v.store
+                        .borrow()
+                        .subtasks(victim)
+                        .is_ok_and(|s| s.len() == 1),
+            ));
+
+            // Many tasks: the body scrolls, the open card scrolls into view, width holds.
+            {
+                let mut store = v.store.borrow_mut();
+                let _ = store.add(
+                    "A very long task title that should end in an ellipsis instead of widening the panel",
+                    "support",
+                    "inbox",
+                    "",
+                    "",
+                    "",
+                    false,
+                );
+                for n in 1..=24 {
+                    let _ = store.add(
+                        &format!("Backlog item {n}"),
+                        "support",
+                        "inbox",
+                        "",
+                        "",
+                        "",
+                        false,
+                    );
+                }
+            }
+            v.set_list_view("all");
+            v.refresh();
+            settle(200);
+            let tail = *ids(&v, "inbox").last().unwrap();
+            v.open_card(tail);
+            settle(300);
+            let adjustment = v.body_view.vadjustment();
+            let content = v.task_preview.parent().unwrap();
+            let revealed = v.row_widget(tail).is_some_and(|row| {
+                row.translate_coordinates(&content, 0, 0)
+                    .is_some_and(|(_, y)| {
+                        let (top, bottom) = (f64::from(y), f64::from(y + row.allocated_height()));
+                        adjustment.value() > 0.
+                            && top >= adjustment.value() - 1.
+                            && bottom <= adjustment.value() + adjustment.page_size() + 1.
+                    })
+            });
+            checks.push((
+                "Long lists scroll inside a capped body and the open card scrolls into view",
+                revealed
+                    && v.body_view.allocated_height() <= 424
+                    && adjustment.upper() > adjustment.page_size(),
+            ));
+            let _ = v.screenshot(&dir.join("lists-many.png"));
+            v.close_card();
+            if let Some(width) = find_width(v.queue.upcast_ref()) {
+                let before = width.value();
+                let mut stable = true;
+                for size in [280, 320, 440] {
+                    width.set_value(f64::from(size));
+                    for view in ["all", "inbox", "today"] {
+                        v.set_list_view(view);
+                        settle(150);
+                        stable &= v.pet.size().0 == size;
+                    }
+                    if size == 280 {
+                        v.set_list_view("all");
+                        settle(150);
+                        let _ = v.screenshot(&dir.join("lists-all-280.png"));
+                    }
+                }
+                width.set_value(before);
+                checks.push((
+                    "List views keep the configured width at 280, 320, 440",
+                    stable,
+                ));
+            } else {
+                checks.push((
+                    "List views keep the configured width at 280, 320, 440",
+                    false,
+                ));
+            }
+            for id in ids(&v, "inbox") {
+                let title = v.store.borrow().get(id).unwrap().unwrap().title;
+                if title.starts_with("Backlog item") || title.starts_with("A very long") {
+                    let _ = v.store.borrow_mut().delete(id);
+                }
+            }
+            v.set_list_view("today");
+            v.set_cursor(None);
+            v.refresh();
+            v.hide_toast();
 
             // Pet mode: only the pet; a click shows four shortcuts.
             v.show_pet.set_active(true);

@@ -2604,6 +2604,35 @@ impl View {
             false,
             0,
         );
+        let startup = gtk::CheckButton::with_label("Open Anchor at login");
+        startup.set_active(desktop::autostart_enabled());
+        startup.set_tooltip_text(Some(
+            "Start Anchor automatically when you sign in to your desktop. Applies immediately.",
+        ));
+        let weak = Rc::downgrade(self);
+        startup.connect_toggled(move |button| {
+            let enabled = button.is_active();
+            let actual = desktop::autostart_enabled();
+            if enabled == actual {
+                return;
+            }
+            if let Err(error) = desktop::set_autostart(enabled) {
+                button.set_active(actual);
+                if let Some(v) = weak.upgrade() {
+                    v.fail(error);
+                }
+                return;
+            }
+            if let Some(v) = weak.upgrade()
+                && let Err(error) = v
+                    .store
+                    .borrow()
+                    .set("autostart", if enabled { "1" } else { "0" })
+            {
+                v.fail(error);
+            }
+        });
+        page.pack_start(&startup, false, false, 0);
         let motion = gtk::CheckButton::with_label("Animate working indicator");
         motion.set_active(self.activity_motion.get());
         motion.set_tooltip_text(Some(

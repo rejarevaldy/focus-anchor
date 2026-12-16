@@ -18,6 +18,8 @@ Shortcuts while Anchor is focused: Ctrl+N Add task, Ctrl+1 Tasks, Ctrl+2 Activit
 
 New tasks need only a title. Notes is always visible; Next step and Due time live in More details. Existing task databases, subtasks, linked threads, notes, calendar dates, and exports are preserved. Legacy pet packages are left untouched but no longer rendered by the app.
 
+Settings → **Open Anchor at login** controls launching after desktop sign-in. Native Linux creates/removes its own XDG autostart entry; Windows uses its existing login-startup integration. Adding this option does not enable it automatically.
+
 ## Install a release
 
 Linux x86_64 with GTK 3 and Windows 10/11 x86_64 (WebView2) are supported. On Debian/Ubuntu, install the runtime with

@@ -131,7 +131,7 @@ export default function Settings() {
             <Text k="capture_hotkey" placeholder="Ctrl+Alt+T" narrow />
             <span />
             <span class="faint">{t("settings.hotkey_hint")}</span>
-            <Check k="autostart" label={t("settings.autostart")} />
+            <Check k="autostart" label="Open Anchor at login" />
           </Show>
         </Section>
 

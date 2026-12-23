@@ -67,7 +67,7 @@ calendar:selected { background-color: #2a313d; color: #e8ecf1; }
 .notes-editor { border: 1px solid #2a313d; border-radius: 2px; background-color: #1e242e; }
 .notes-editor textview, .notes-editor textview text { border: 0; background-color: transparent; }
 .notes-media { padding: 0 6px; }
-.state-marker { font-family: monospace; font-size: 11px; }
+.state-marker { font-family: "DejaVu Sans"; font-size: 12px; font-weight: 700; }
 
 /* Compact panel. Separators only under the header and above the toast. */
 .companion-panel { background-color: #13161b; border: 1px solid #2a313d; border-radius: 2px; }

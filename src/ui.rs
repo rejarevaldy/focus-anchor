@@ -173,12 +173,17 @@ struct Animation {
     last_row: usize,
     last_frame: Instant,
 }
+// Static working marker; the first visible one spins through braille frames.
+const WORKING: &str = "⣿";
+const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 // The open inline task card; its fields autosave to the store.
 struct CardFields {
     id: i64,
     title: gtk::Entry,
     notes: gtk::TextBuffer,
+    view: gtk::TextView,
     status: gtk::Label,
+    _images: Option<crate::task_images::ImagePicker>,
 }
 // What Undo needs to put a completed task back where it was.
 struct Undo {
@@ -351,10 +356,10 @@ impl View {
         activity_badge.set_valign(gtk::Align::Center);
         activity_badge.set_no_show_all(true);
         activity_content.pack_start(&activity_badge, false, false, 0);
-        let activity_marker = label("[>]", "state-marker");
+        let activity_marker = label(WORKING, "state-marker");
         class(&activity_marker, "status-running");
-        activity_marker.set_width_chars(5);
-        activity_marker.set_max_width_chars(5);
+        activity_marker.set_size_request(14, -1);
+        activity_marker.set_xalign(0.5);
         activity_marker.set_tooltip_text(Some("Working"));
         activity_marker.set_no_show_all(true);
         activity_content.pack_start(&activity_marker, false, false, 0);
@@ -1703,11 +1708,14 @@ impl View {
             .borrow_mut()
             .add(&title, "support", bucket, "", "", "", false);
         match result {
-            Ok(_) => {
+            Ok(id) => {
                 self.add_entry.set_text("");
                 self.banner.set_text("");
                 self.refresh();
-                self.add_entry.grab_focus();
+                self.open_card(id);
+                if let Some(card) = self.card.borrow().as_ref() {
+                    card.view.grab_focus();
+                }
             }
             Err(error) => self.fail(error),
         }
@@ -2593,7 +2601,7 @@ impl View {
         notes.set_left_margin(8);
         notes.set_right_margin(8);
         notes.set_size_request(-1, 52);
-        notes.set_tooltip_text(Some("Notes"));
+        notes.set_tooltip_text(Some("Notes · Ctrl+V pastes images"));
         let weak = Rc::downgrade(self);
         buffer.connect_changed(move |_| {
             if let Some(v) = weak.upgrade() {
@@ -2602,6 +2610,37 @@ impl View {
         });
         notes.set_margin_start(24);
         card.pack_start(&notes, false, false, 0);
+        let initial = self.store.borrow().task_images(id);
+        let images = match initial {
+            Ok(initial) => {
+                let images =
+                    crate::task_images::ImagePicker::new(self.pet.upcast_ref(), &notes, initial);
+                images.widget.set_margin_start(24);
+                let weak = Rc::downgrade(self);
+                let stored = images.images.clone();
+                images.on_change(move || {
+                    let Some(v) = weak.upgrade() else { return };
+                    let result = v
+                        .store
+                        .borrow_mut()
+                        .with_images(&stored.borrow(), |_| Ok((id, ())));
+                    if let Some(card) = v.card.borrow().as_ref() {
+                        card.status
+                            .set_text(if result.is_ok() { "Saved" } else { "Not saved" });
+                    }
+                    if let Err(error) = result {
+                        v.fail(error);
+                    }
+                    v.fit_body();
+                });
+                card.pack_start(&images.widget, false, false, 0);
+                Some(images)
+            }
+            Err(error) => {
+                self.fail(error);
+                None
+            }
+        };
         let subs = gtk::Box::new(Vertical, 0);
         let fill: Rc<dyn Fn()> = {
             let weak = Rc::downgrade(self);
@@ -2686,7 +2725,9 @@ impl View {
             id,
             title,
             notes: buffer,
+            view: notes,
             status,
+            _images: images,
         });
         root.upcast()
     }
@@ -3281,7 +3322,7 @@ impl View {
                 .is_some_and(|t| !t.next_step.is_empty() || !t.due_time.is_empty()),
         );
         let image_picker =
-            crate::task_images::ImagePicker::new(&dialog, &description, initial_images);
+            crate::task_images::ImagePicker::new(dialog.upcast_ref(), &description, initial_images);
         let notes = gtk::Box::new(Vertical, 4);
         class(&notes, "notes-editor");
         notes.pack_start(&scroll(&description), false, false, 0);
@@ -4856,16 +4897,16 @@ impl View {
     }
     fn working_marker(&self, status: &str) -> gtk::Label {
         let (text, name) = match status {
-            "running" => ("[>]", "Working"),
-            "waiting" => ("[?]", "Needs input"),
-            "error" => ("[!]", "Failed"),
-            "idle" => ("[✓]", "Done"),
-            "stale" => ("[~]", "Stale · no update for 10 min"),
-            _ => ("[-]", "Inactive"),
+            "running" => (WORKING, "Working"),
+            "waiting" => ("?", "Needs input"),
+            "error" => ("!", "Failed"),
+            "idle" => ("✓", "Done"),
+            "stale" => ("~", "Stale · no update for 10 min"),
+            _ => ("·", "Inactive"),
         };
         let marker = label(text, "state-marker");
-        marker.set_width_chars(5);
-        marker.set_max_width_chars(5);
+        marker.set_size_request(14, -1);
+        marker.set_xalign(0.5);
         marker.set_tooltip_text(Some(name));
         class(&marker, &format!("status-{status}"));
         if let Some(accessible) = marker.accessible() {
@@ -4882,7 +4923,7 @@ impl View {
     }
     // Only one visible marker animates: the first Activity row, else the header.
     fn update_working_markers(&self, frame: usize) {
-        let frames = ["[>  ]", "[ > ]", "[  >]", "[ < ]"];
+        let frames = SPINNER;
         let enabled = self.working_motion_enabled();
         let mut primary = false;
         let mut step = |marker: &gtk::Label| {
@@ -4890,7 +4931,7 @@ impl View {
                 primary = true;
                 frames[frame % frames.len()]
             } else {
-                "[>]"
+                WORKING
             };
             if marker.text().as_str() != text {
                 marker.set_text(text);
@@ -4914,7 +4955,7 @@ impl View {
                 .filter_map(glib::WeakRef::upgrade)
                 .any(|marker| marker.is_drawable());
         Duration::from_millis(if visible_work && self.working_motion_enabled() {
-            320
+            120
         } else {
             1000
         })
@@ -4950,7 +4991,7 @@ impl View {
                 *self.sessions.borrow_mut() = value;
             }
         }
-        self.update_working_markers((self.started.elapsed().as_millis() / 320) as usize);
+        self.update_working_markers((self.started.elapsed().as_millis() / 120) as usize);
         let finished = self.timer.borrow_mut().advance(Instant::now());
         if finished {
             self.banner
@@ -5459,21 +5500,23 @@ impl View {
                 .borrow()
                 .iter()
                 .filter_map(glib::WeakRef::upgrade)
-                .find(|marker| marker.is_drawable() && marker.text() == "[>  ]");
+                .find(|marker| marker.is_drawable() && marker.text() == SPINNER[0]);
             let initial_width = v.pet.size().0;
             v.update_working_markers(1);
             checks.push((
                 "Visible working indicator animates without changing width",
                 first
                     .as_ref()
-                    .is_some_and(|marker| marker.text() == "[ > ]")
+                    .is_some_and(|marker| marker.text() == SPINNER[1])
                     && v.pet.size().0 == initial_width,
             ));
             v.activity_motion.set(false);
             v.update_working_markers(2);
             checks.push((
                 "Turning off animation preserves a static working state",
-                first.as_ref().is_some_and(|marker| marker.text() == "[>]")
+                first
+                    .as_ref()
+                    .is_some_and(|marker| marker.text() == WORKING)
                     && v.tick_interval() == Duration::from_millis(1000),
             ));
             v.activity_motion.set(true);
@@ -5481,7 +5524,9 @@ impl View {
             v.update_working_markers(2);
             checks.push((
                 "Desktop reduced motion suppresses working animation",
-                first.as_ref().is_some_and(|marker| marker.text() == "[>]")
+                first
+                    .as_ref()
+                    .is_some_and(|marker| marker.text() == WORKING)
                     && v.tick_interval() == Duration::from_millis(1000),
             ));
             system.set_gtk_enable_animations(system_motion);
@@ -5532,7 +5577,7 @@ impl View {
                 "Activity orders Needs you, Failed, Working, then collapsed Done",
                 order == ["Needs you", "Failed", "Working", "▸ Done · 2"]
                     && rows.len() == 4
-                    && last_marker == "[~]",
+                    && last_marker == "~",
             ));
             if let Some(row) = rows.first().and_then(|w| w.downcast_ref::<gtk::Button>()) {
                 row.emit_clicked();
@@ -5729,25 +5774,71 @@ impl View {
                 v.timer.borrow().active == before,
             ));
 
-            // Inline add: the entry stays open for the next task; Escape closes it.
+            // Inline add: Enter saves the task and opens its note; Escape closes it.
             v.add_task.emit_clicked();
             let opened = v.add_entry.get_visible() && v.add_entry.is_focus();
             v.add_entry.set_text("Inline added task");
             v.add_entry.emit_activate();
+            settle(100);
+            let added = v
+                .store
+                .borrow()
+                .list("today")
+                .ok()
+                .and_then(|tasks| tasks.into_iter().find(|t| t.title == "Inline added task"));
             checks.push((
-                "Plus adds tasks inline and keeps the entry open",
+                "Enter adds the task and opens its note with the cursor in it",
                 opened
-                    && v.store
-                        .borrow()
-                        .list("today")
-                        .is_ok_and(|tasks| tasks.iter().any(|t| t.title == "Inline added task"))
-                    && v.add_entry.get_visible()
-                    && v.add_entry.text().is_empty()
-                    && v.add_entry.is_focus()
+                    && added
+                        .as_ref()
+                        .is_some_and(|t| v.open_card.get() == Some(t.id))
+                    && !v.add_entry.get_visible()
+                    && v.card.borrow().as_ref().is_some_and(|c| c.view.is_focus())
                     && !dialog_open(),
             ));
+            if let Some(card) = v.card.borrow().as_ref() {
+                card.notes.set_text("First note");
+                if let Some(pixbuf) =
+                    gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 32, 20)
+                {
+                    pixbuf.fill(0x38bdf8ff);
+                    gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_image(&pixbuf);
+                    settle(100);
+                    card.view.emit_paste_clipboard();
+                }
+            }
+            settle(100);
+            let _ = v.screenshot(&dir.join("new-task-note.png"));
+            checks.push((
+                "Pasting an image into the note saves it to the task",
+                added.as_ref().is_some_and(|t| {
+                    v.store
+                        .borrow()
+                        .task_images(t.id)
+                        .is_ok_and(|i| i.len() == 1)
+                }),
+            ));
             escape(&v);
-            checks.push(("Escape closes the add entry", !v.add_entry.get_visible()));
+            checks.push((
+                "Escape closes the new task's note and keeps it",
+                v.open_card.get().is_none()
+                    && !v.add_entry.get_visible()
+                    && added.as_ref().is_some_and(|t| {
+                        v.store
+                            .borrow()
+                            .get(t.id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|t| t.description == "First note")
+                    }),
+            ));
+            if let Some(t) = &added {
+                let _ = v.store.borrow_mut().with_images(&[], |_| Ok((t.id, ())));
+                let _ =
+                    v.store
+                        .borrow()
+                        .edit(t.id, &t.title, &t.kind, &t.next_step, "", &t.due_time);
+            }
 
             // Inline card: edit title, notes, and subtasks without a dialog.
             if let Some((_, open)) = task_parts(&v, "Native Rust task") {

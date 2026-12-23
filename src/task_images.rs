@@ -5,11 +5,13 @@ use gtk::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-type RedrawOwner = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+type Callback = RefCell<Option<Rc<dyn Fn()>>>;
+type RedrawOwner = Rc<Callback>;
 
 pub struct ImagePicker {
     pub widget: gtk::Box,
     pub images: Rc<RefCell<Vec<TaskImage>>>,
+    changed: RedrawOwner,
     _redraw_owner: RedrawOwner,
 }
 fn preview(image: &TaskImage, width: i32, height: i32) -> Option<Pixbuf> {
@@ -26,12 +28,22 @@ fn preview(image: &TaskImage, width: i32, height: i32) -> Option<Pixbuf> {
         InterpType::Bilinear,
     )
 }
+fn notify(changed: &std::rc::Weak<Callback>) {
+    let callback = changed.upgrade().and_then(|c| c.borrow().clone());
+    if let Some(callback) = callback {
+        callback();
+    }
+}
 impl ImagePicker {
-    pub fn new(parent: &gtk::Dialog, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
+    pub fn new(parent: &gtk::Window, notes: &gtk::TextView, initial: Vec<TaskImage>) -> Self {
         Self::build(parent, notes, initial, false)
     }
+    // Runs after a paste or removal changes the images.
+    pub fn on_change(&self, callback: impl Fn() + 'static) {
+        *self.changed.borrow_mut() = Some(Rc::new(callback));
+    }
     fn build(
-        parent: &gtk::Dialog,
+        parent: &gtk::Window,
         notes: &gtk::TextView,
         initial: Vec<TaskImage>,
         readonly: bool,
@@ -52,6 +64,7 @@ impl ImagePicker {
         scroller.add(&rows);
         widget.pack_start(&scroller, false, false, 0);
         let images = Rc::new(RefCell::new(initial));
+        let changed: RedrawOwner = Rc::new(RefCell::new(None));
         let redraw_owner = Rc::new(RefCell::new(None::<Rc<dyn Fn()>>));
         let redraw: Rc<dyn Fn()> = {
             let rows = rows.downgrade();
@@ -59,6 +72,7 @@ impl ImagePicker {
             let parent = parent.downgrade();
             let images = images.clone();
             let weak = Rc::downgrade(&redraw_owner);
+            let changed = Rc::downgrade(&changed);
             Rc::new(move || {
                 let Some(rows) = rows.upgrade() else { return };
                 for child in rows.children() {
@@ -94,10 +108,11 @@ impl ImagePicker {
                     });
                     tile.pack_start(&open, false, false, 0);
                     let remove = gtk::Button::with_label("Remove");
-                    remove.style_context().add_class("fa-btn-ghost");
+                    remove.style_context().add_class("link");
                     remove.set_tooltip_text(Some(&image.name));
                     let images = images.clone();
                     let weak = weak.clone();
+                    let changed = changed.clone();
                     remove.connect_clicked(move |_| {
                         images.borrow_mut().remove(index);
                         if let Some(owner) = weak.upgrade()
@@ -105,6 +120,7 @@ impl ImagePicker {
                         {
                             redraw();
                         }
+                        notify(&changed);
                     });
                     if !readonly {
                         tile.pack_start(&remove, false, false, 0);
@@ -121,6 +137,7 @@ impl ImagePicker {
         let images_paste = images.clone();
         let redraw_paste = redraw.clone();
         let paste_error = error.clone();
+        let paste_changed = Rc::downgrade(&changed);
         let paste_image: Rc<dyn Fn() -> bool> = Rc::new(move || {
             let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
             let Some(image) = clipboard.wait_for_image() else {
@@ -143,7 +160,10 @@ impl ImagePicker {
                 Ok(())
             })();
             match result {
-                Ok(()) => paste_error.hide(),
+                Ok(()) => {
+                    paste_error.hide();
+                    notify(&paste_changed);
+                }
                 Err(message) => {
                     paste_error.set_text(&message);
                     paste_error.show();
@@ -164,6 +184,7 @@ impl ImagePicker {
         Self {
             widget,
             images,
+            changed,
             _redraw_owner: redraw_owner,
         }
     }
